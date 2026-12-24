@@ -1,12 +1,15 @@
 # Standard Library Dependencies
-from typing import Any, Tuple
+from typing import Any, Tuple, Union
 
 # PyTorch dependencies
 import torch
 from torch import Tensor
 
 # Internal dependencies
-from thoad.differentiation.internals.base import ContractiveFunction
+from thoad.differentiation.internals.base import (
+    ContractiveFunction,
+    ElementwiseFunction,
+)
 from thoad.typing import Shape, Indep, Notation, IDData
 
 
@@ -131,3 +134,53 @@ class SubXBackward0(ContractiveFunction):
                 ID_data = self._compute_internal_0_1()
 
         return ID_data
+
+
+class RsubXBackward1(ElementwiseFunction):
+
+    schwarz: bool = True
+
+    def _extract_context(self) -> None:
+        # extract info
+        saved_alpha: float = getattr(self._grad_fn, "_saved_alpha")
+        # ensure proper tensor configuration
+        # ...
+        # save context
+        context: dict[str, Any] = dict()
+        context["saved_alpha"] = saved_alpha
+        self._context = context
+        # process context
+        self._process_context()
+        return None
+
+    def _process_context(self) -> None:
+        # checks
+        assert self._context is not None
+        # load context
+        saved_alpha: float = self._context["saved_alpha"]
+        # process context
+        alpha: float = float(saved_alpha)
+        # save processed context
+        processed_context: dict[str, Any] = dict()
+        processed_context["alpha"] = alpha
+        self._processed_context = processed_context
+
+        return None
+
+    def _compute_derivative(self, orders: Tuple[int, ...]) -> Union[None, Tensor]:
+        assert self._processed_context is not None
+        ### Read context
+        alpha: float = self._processed_context["alpha"]
+
+        ### Instantiate derivative
+        # output = scalar - alpha * input
+        derivative: Union[None, Tensor] = None
+        if sum(orders) == 1:
+            derivative = torch.full(
+                size=self._shape0,
+                fill_value=(-alpha),
+                dtype=self._dtype,
+                device=self._device,
+            )
+
+        return derivative

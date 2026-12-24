@@ -255,3 +255,10 @@ def test_deep_graph() -> None:
         Y = Y * 1.0
     backward(tensor=Y, order=1)
     assert X.hgrad[0].item() == 1.0
+
+
+@pytest.mark.parametrize("operator", [torch.mul, torch.div, torch.pow, torch.maximum])
+def test_broadcasting_less_dimensions(operator: Callable) -> None:
+    # the operator receives tensors with less dimensions than the independent ones
+    check_cross_derivatives(lambda x, y: x * operator(x[0], y), [A, V])
+    check_cross_derivatives(lambda x, y: M * operator(y, x[:1, :1]), [A, V])

@@ -148,6 +148,7 @@ from thoad.differentiation.internals.summation import (
     AddXBackward0,
     AddXBackward1,
     CumsumXBackward0,
+    RsubXBackward1,
     SubXBackward0,
     SumXBackward0,
     SumXBackward1,
@@ -715,6 +716,12 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     # torch.sub, Tensor.subtract
     aux = torch.sub(input=TB, other=TB)
     xfn_type = SubXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.rsub, [number] - [Tensor]
+    aux = torch.rsub(TA, 1.0)
+    xfn_type = RsubXBackward1
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type

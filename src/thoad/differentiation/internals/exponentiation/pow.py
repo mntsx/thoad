@@ -169,9 +169,9 @@ class PowXBackward1(ContractiveFunction):
             )
             aux: list[Union[None, int]] = list(projected_indep)
             for i, d in enumerate(projected_indep):
-                if inp_id == 0 and input_repeats[i] != 1:
+                if inp_id == 0 and d is not None and input_repeats[d] != 1:
                     aux[i] = None
-                if inp_id == 1 and exponent_repeats[i] != 1:
+                if inp_id == 1 and d is not None and exponent_repeats[d] != 1:
                     aux[i] = None
             projected_indep = tuple(aux)
         # save as class attributes

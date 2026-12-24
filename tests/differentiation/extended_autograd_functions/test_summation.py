@@ -265,3 +265,17 @@ def test_TraceXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) ->
 
 def test_AddXBackward1() -> None:
     check_derivatives(lambda x: F.pairwise_distance(x, B, eps=0.1), A)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: (1 - x) ** 3, A),
+        (lambda x: x * (1 - x), A),
+        (lambda x: (x - 1) ** 3, A),
+        (lambda x: torch.rsub(x, 2.0, alpha=3.0) ** 3, A),
+        (lambda x: ((1 - x) @ (2 - x).T).exp(), A[:, :2]),
+    ],
+)
+def test_RsubXBackward1(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
