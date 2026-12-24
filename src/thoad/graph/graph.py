@@ -4,7 +4,6 @@ from typing import cast, Protocol, Tuple, Type, Union
 # PyTorch dependencies
 import torch
 from torch import Tensor
-from torch.autograd.graph import GradientEdge
 
 # Internal dependencies
 from thoad.graph.structures import LinkMultiEdge, LinkNode, MultiEdge, Node
@@ -101,38 +100,8 @@ class Graph:
         # store into self._nodes / self._edges
         self._nodes = nodes
         self._edges = edges
-        self._infer_shapes()
 
         return root_node
-
-    def _infer_shapes(self) -> None:
-        """
-        Old versions of PyTorch do not expose the shapes of the tensors related to each
-        grad_fn. If they are missing, they are taken from the first-order gradients of
-        the graph (null gradients have no shape, so it can remain unknown).
-        """
-        missing_nodes: list[Node] = list()
-        inputs: list[GradientEdge] = list()
-        for (grad_fn, idx), node in self._nodes.items():
-            if node.shape is None and not isinstance(grad_fn, Tensor):
-                if "variable" in dir(grad_fn):
-                    variable: Tensor = cast(_HasVariable, grad_fn).variable
-                    node.register_shape(shape=tuple(variable.shape))
-                else:
-                    missing_nodes.append(node)
-                    inputs.append(GradientEdge(node=grad_fn, output_nr=idx))
-        if len(missing_nodes) > 0:
-            gradients: Tuple[Union[None, Tensor], ...] = torch.autograd.grad(
-                outputs=self._source_tensor,
-                inputs=inputs,
-                grad_outputs=torch.ones_like(self._source_tensor),
-                retain_graph=True,
-                allow_unused=True,
-            )
-            for node, gradient in zip(missing_nodes, gradients):
-                if gradient is not None:
-                    node.register_shape(shape=tuple(gradient.shape))
-        return None
 
     def transcode_fns(
         self,

@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](https://opensource.org/licenses/MIT)
 [![PyPi version](https://img.shields.io/pypi/v/thoad.svg?label=PyPi&color=blue)](https://pypi.org/project/thoad/)<!-- [![PyPi downloads](https://img.shields.io/pypi/dt/thoad.svg?label=downloads&color=blue)](https://pypi.org/project/thoad/) -->
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-%23C2A000.svg)](https://github.com/python/cpython)
-[![PyTorch 2.4+](https://img.shields.io/badge/PyTorch-2.4%2B-%23EE4C2C.svg?)](https://github.com/pytorch/pytorch)
+[![PyTorch 2.5+](https://img.shields.io/badge/PyTorch-2.5%2B-%23EE4C2C.svg?)](https://github.com/pytorch/pytorch)
 [![black](https://img.shields.io/badge/code%20style-black-202020.svg?style=flat)](https://github.com/psf/black)
 
 <br>
@@ -264,7 +264,7 @@ partial_YX, _ = controller.fetch_hgrad(variables=(Y, X))
 
 The following PyTorch functions (along with their `torch.Tensor`, `torch.nn` and `torch.linalg` equivalents) are supported. Functions that PyTorch composes from them are supported as well.
 
-- **Arithmetic and powers**: `add`, `sub`, `mul`, `div`, `neg`, `pow`, `square`, `sqrt`, `exp`, `exp2`, `ldexp`, `fmod`, `remainder`, `hypot`, `abs`.
+- **Arithmetic and powers**: `add`, `sub`, `rsub`, `mul`, `div`, `neg`, `pow`, `square`, `sqrt`, `exp`, `exp2`, `ldexp`, `fmod`, `remainder`, `hypot`, `abs`.
 - **Logarithms and logistic functions**: `log`, `log2`, `log10`, `log1p`, `logit`, `sigmoid`, `special.expit`, `special.xlogy`.
 - **Trigonometry**: `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh`, `asin`, `acos`, `atan`, `atan2`, `asinh`, `acosh`, `atanh` (and their `arc*` aliases), `deg2rad`, `rad2deg`.
 - **Rounding, limits and selection**: `ceil`, `round`, `trunc`, `clamp`, `clip`, `max`, `min`, `maximum`, `minimum`, `median`, `where`, `masked_fill`.
@@ -281,7 +281,6 @@ The following PyTorch functions (along with their `torch.Tensor`, `torch.nn` and
 - **Non-differentiable points**: at the points where a function is not differentiable (e.g. the limits of `clamp` or `hardtanh`), first-order derivatives follow the criterion of the installed PyTorch version. The derivatives of norms, distances and standard deviations are null where their value is null.
 - **Piecewise functions**: `ceil`, `round` and `trunc` have null derivatives, and `clamp`, `median`, `fmod` or `remainder` have null derivatives from the second order on.
 - **Memory**: the size of the derivatives grows exponentially with the order. For functions that relate every element of the reduced dimensions (such as `det`, `norm`, `std`, `cumprod` or `pdist`), the internal derivatives grow at the same rate. `det` is also slower for singular matrices, whose derivatives can not be obtained from the inverse.
-- **Old PyTorch versions**: versions that do not expose the shapes of intermediate tensors require an additional first-order backward pass, which also triggers the hooks registered on the tensors through PyTorch.
 
 ## Future Plans
 

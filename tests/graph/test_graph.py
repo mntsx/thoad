@@ -10,6 +10,8 @@ from torch import Tensor
 from thoad.differentiation.internals.base import (
     ExtendedAutogradFunction,
 )
+from thoad import backward
+from thoad.graph.graph import Graph
 from thoad.typing import AutogradFunction
 from thoad.user.interface import Controller
 from tests.graph.utils import (
@@ -671,3 +673,38 @@ def test_graph_16(gfn_map: Callable[[], dict[Type, Type]]) -> None:
     controller.clear()
 
     return None
+
+
+def test_shape_inference() -> None:
+    """
+    Shapes are known in every version of PyTorch, and obtaining them has no effects over
+    the hooks, the gradients or the graph of the user.
+    """
+    calls: list[str] = list()
+    X: Tensor = torch.rand(size=(2, 3), requires_grad=True)
+    X.register_hook(lambda grad: calls.append("leaf"))
+    Y: Tensor = X.exp()
+    Y.retain_grad()
+    Y.register_hook(lambda grad: calls.append("tensor"))
+    assert Y.grad_fn is not None
+    Y.grad_fn.register_prehook(lambda grads: calls.append("prehook"))
+    Y.grad_fn.register_hook(lambda inputs, outputs: calls.append("hook"))
+    std, mean = torch.std_mean(Y.T @ (1 - Y), dim=1)
+    O: Tensor = (std * mean + mean).unsqueeze(dim=0)
+
+    # Shape test
+    graph: Graph = Graph(tensor=O)
+    assert graph.find_node(tensor=O).shape == (1, 3)
+    assert graph.find_node(tensor=mean).shape == (3,)
+    assert graph.find_node(tensor=std).shape == (3,)
+    assert graph.find_node(tensor=Y).shape == (2, 3)
+    assert all(node.shape is not None for node in graph.nodes)
+
+    # Side effects test
+    backward(tensor=O, order=2)
+    assert calls == []
+    assert X.grad is None and Y.grad is None
+    O.sum().backward()
+    assert sorted(calls) == ["hook", "leaf", "prehook", "tensor"]
+    assert X.grad is not None and X.hgrad[0].shape == (3, 2, 3)
+    assert torch.allclose(X.hgrad[0].sum(dim=0), X.grad, atol=1e-4)
