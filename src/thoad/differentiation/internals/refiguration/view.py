@@ -16,24 +16,25 @@ from thoad.typing import AutogradFunction, Shape, Indep, StaticEDData
 def track_dimensions(
     source_shape: Shape, target_shape: Shape
 ) -> Tuple[Union[None, int], ...]:
-    d1: int = 0
-    accumulated_numel_0: int = 1
-    accumulated_numel_1: int = 1
-    coincident_init_numel: bool = True
-    tracked_dimensions: list[Union[None, int]] = list()
-    for d0, size in enumerate(source_shape):
-        accumulated_numel_0 *= size
-        dim_count: int = 0
-        while accumulated_numel_0 > accumulated_numel_1:
-            dim_count += 1
-            accumulated_numel_1 *= target_shape[d1]
-            d1 += 1
-        coincident_stop_numel: bool = accumulated_numel_0 == accumulated_numel_1
-        if coincident_init_numel and coincident_stop_numel and dim_count == 1:
-            tracked_dimensions.append(d0)
-        else:
-            tracked_dimensions.extend([None for _ in range(dim_count)])
-        coincident_init_numel = coincident_stop_numel
+    """
+    For each dimension of `target_shape`, returns the dimension of `source_shape` that
+    was kept intact by the reshape (None if it was split, merged or has size 1).
+    """
+    tracked_dimensions: list[Union[None, int]] = [None for _ in target_shape]
+    # dimensions of size 1 do not alter the layout of the elements
+    source_dims: list[int] = [d for d, sz in enumerate(source_shape) if sz != 1]
+    target_dims: list[int] = [d for d, sz in enumerate(target_shape) if sz != 1]
+    # the number of elements on the left and the size must coincide
+    source_numels: dict[Tuple[int, int], int] = dict()
+    accumulated_numel: int = 1
+    for d in source_dims:
+        source_numels[(accumulated_numel, source_shape[d])] = d
+        accumulated_numel *= source_shape[d]
+    accumulated_numel = 1
+    for d in target_dims:
+        key: Tuple[int, int] = (accumulated_numel, target_shape[d])
+        tracked_dimensions[d] = source_numels.get(key, None)
+        accumulated_numel *= target_shape[d]
     return tuple(tracked_dimensions)
 
 

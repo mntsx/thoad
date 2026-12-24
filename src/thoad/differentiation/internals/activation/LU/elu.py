@@ -44,8 +44,9 @@ class EluXBackward0(ContractiveFunction):
     def _extract_context(self) -> None:
         # extract info
         saved_alpha: float = float(getattr(self._grad_fn, "_saved_alpha"))
-        saved_input_scale: int = getattr(self._grad_fn, "_saved_input_scale")
-        saved_scale: int = getattr(self._grad_fn, "_saved_scale")
+        saved_input_scale: float
+        saved_input_scale = float(getattr(self._grad_fn, "_saved_input_scale"))
+        saved_scale: float = float(getattr(self._grad_fn, "_saved_scale"))
         saved_self: Tensor = getattr(self._grad_fn, "_saved_self")
         # ensure proper tensor configuration
         saved_self = saved_self.to(dtype=self._dtype, device=self._device)
@@ -53,6 +54,8 @@ class EluXBackward0(ContractiveFunction):
         # save context
         context: dict[str, Any] = dict()
         context["saved_alpha"] = saved_alpha
+        context["saved_input_scale"] = saved_input_scale
+        context["saved_scale"] = saved_scale
         context["saved_self"] = saved_self
         self._context = context
         # process context
@@ -64,18 +67,24 @@ class EluXBackward0(ContractiveFunction):
         assert self._context is not None
         # load context
         saved_alpha: float = self._context["saved_alpha"]
+        saved_input_scale: float = self._context["saved_input_scale"]
+        saved_scale: float = self._context["saved_scale"]
         saved_self: Tensor = self._context["saved_self"]
         # process context
         input: Tensor = denull_tensor(
             tensor=saved_self, dtype=self._dtype, device=self._device
         )
         condition: Tensor = input > 0
-        alpha_exp_input: Tensor = saved_alpha * torch.exp(input=input)
+        # Note. SELU is an ELU with scaled output
+        alpha_exp_input: Tensor
+        alpha_exp_input = saved_alpha * torch.exp(input=(saved_input_scale * input))
         # save processed context
         processed_context: dict[str, Any] = dict()
         processed_context["alpha"] = saved_alpha
         processed_context["condition"] = condition
         processed_context["input"] = input
+        processed_context["input_scale"] = saved_input_scale
+        processed_context["scale"] = saved_scale
         processed_context["alpha_exp_input"] = alpha_exp_input
         self._processed_context = processed_context
 
@@ -88,6 +97,8 @@ class EluXBackward0(ContractiveFunction):
 
         ### Read context
         condition: Tensor = self._processed_context["condition"]
+        input_scale: float = self._processed_context["input_scale"]
+        scale: float = self._processed_context["scale"]
         alpha_exp_input: Tensor = self._processed_context["alpha_exp_input"]
 
         ### Carry out instrumental operations
@@ -101,8 +112,8 @@ class EluXBackward0(ContractiveFunction):
         ### Instantiate internal derivative derivative
         derivative: Tensor = torch.where(
             condition=condition,
-            input=(t1 if order == 1 else t0),
-            other=alpha_exp_input,
+            input=(scale * t1 if order == 1 else t0),
+            other=(scale * input_scale**order) * alpha_exp_input,
         )
 
         ### Create einstein notation

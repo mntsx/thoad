@@ -5,6 +5,12 @@ import math
 import torch
 from torch import Tensor
 
+# Internal dependencies
+from thoad.differentiation.internals.utils.derivate.chain import (
+    elementwise_chain_derivate,
+)
+from thoad.differentiation.internals.utils.derivate.tanh import tanh_derivate
+
 
 def hermite_prob(x: Tensor, n: int) -> Tensor:
     """
@@ -55,3 +61,34 @@ def gelu_derivate(tensor: Tensor, order: int) -> Tensor:
         H_n_minus_2 = hermite_prob(x, n - 2) if (n - 2) >= 0 else torch.ones_like(x)
         sign: int = (-1) ** (n - 2)
         return sign * phi * (n * H_n_minus_2 - x * H_n_minus_1)
+
+
+def gelu_tanh_derivate(tensor: Tensor, order: int) -> Tensor:
+    """
+    Compute the n-th derivative of the tanh approximation of GELU:
+      f(x) = x * h(x)  with  h(x) = 0.5*(1 + tanh(u(x)))  and
+      u(x) = sqrt(2/pi) * (x + 0.044715*x^3).
+
+    By the Leibniz rule, f^(n)(x) = x * h^(n)(x) + n * h^(n-1)(x).
+    """
+    x: Tensor = tensor
+    alpha: float = math.sqrt(2.0 / math.pi)
+    beta: float = 0.044715
+    t: Tensor = torch.tanh(alpha * (x + beta * x**3))
+
+    def _h_derivate(n: int) -> Tensor:
+        if n == 0:
+            return 0.5 * (1 + t)
+        inners: list[Tensor] = [
+            alpha * (1 + 3 * beta * x**2),
+            6 * alpha * beta * x,
+            torch.full_like(x, fill_value=(6 * alpha * beta)),
+        ]
+        inners.extend([torch.zeros_like(x) for _ in range(n - 3)])
+        outers: list[Tensor]
+        outers = [0.5 * tanh_derivate(tensor=t, order=k) for k in range(1, n + 1)]
+        return elementwise_chain_derivate(outers=outers, inners=inners, order=n)
+
+    if order == 0:
+        return x * _h_derivate(0)
+    return x * _h_derivate(order) + order * _h_derivate(order - 1)

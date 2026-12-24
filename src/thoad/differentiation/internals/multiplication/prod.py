@@ -1,5 +1,4 @@
 # Standard Library Dependencies
-import math
 from typing import Any, Tuple
 
 # PyTorch dependencies
@@ -84,11 +83,9 @@ class ProdXBackward0(ContractiveFunction):
         ### Read context
 
         input: Tensor = self._processed_context["input"]
-        output: Tensor = self._processed_context["output"]
 
         ### Carry out instrumental operations
         input_shape: Tuple[int, ...] = tuple(input.shape)
-        input_size: int = math.prod(input_shape)
         ndim: int = len(input_shape)
         # calculate derivative shape and indices
         external_indices: list[int] = list()
@@ -97,19 +94,11 @@ class ProdXBackward0(ContractiveFunction):
         for o in range(order):
             ndims: int = o * ndim
             composed_indices.append([*(range(ndims, ndims + ndim))])
-        quotient: Tensor = output / input
+        internal_shape: list[int] = list(input_shape * order)
 
         ### Instantiate derivative
-        derivative: Tensor
-        internal_shape: list[int] = list(input_shape * order)
-        if order == 1:
-            quotient = quotient.view(size=tuple(internal_shape))
-            derivative = quotient
-        else:
-            quotient = quotient.view(size=(1, input_size))
-            quotient = prod0_derivate(tensor=quotient, order=order)
-            quotient = quotient.view(size=tuple(internal_shape))
-            derivative = quotient
+        derivative: Tensor = prod0_derivate(tensor=input, order=order)
+        derivative = derivative.view(size=tuple(internal_shape))
 
         ### Create einstein notation
         einstein_external: Tuple[int, ...] = tuple(external_indices)
@@ -223,7 +212,6 @@ class ProdXBackward1(ContractiveFunction):
         dim: int = self._processed_context["dim"]
         keepdim: int = self._processed_context["keepdim"]
         input: Tensor = self._processed_context["input"]
-        output: Tensor = self._processed_context["output"]
 
         ### Carry out instrumental operations
         ndim: int = input.ndim
@@ -241,8 +229,6 @@ class ProdXBackward1(ContractiveFunction):
         composed_indices = [[*reduced_external_indices] for _ in range(order)]
         for i in range(order):
             composed_indices[i].insert(dim, new_indices[i])
-        # create no-keepdim view of output
-        viewed_output: Tensor = output.view(size=external_shape)
         # declare info about internal derivative shape & values
         internal_independencies: list[bool] = [True for _ in external_shape]
         internal_independencies.extend([False for _ in range(order)])
@@ -250,7 +236,6 @@ class ProdXBackward1(ContractiveFunction):
         ### Instantiate derivative
         derivative: Tensor = prod1_derivate(
             input=input,
-            output=viewed_output,
             dim=dim,
             order=order,
         )

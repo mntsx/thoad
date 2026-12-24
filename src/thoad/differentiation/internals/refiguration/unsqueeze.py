@@ -27,8 +27,9 @@ class UnsqueezeXBackward0(ContractiveFunction):
         assert out_id == 0
         assert inp_id == 0
         dim: int = self._processed_context["dim"]
+        dim = recalibrate_dim(dim=dim, shape=shape)
         assert shape[dim] == 1
-        self._processed_context["dim"] = recalibrate_dim(dim=dim, shape=shape)
+        self._processed_context["dim"] = dim
         # initialize shape and indep projections
         projected_shape: Shape = shape
         aux: list[Union[None, int]] = list(indep)

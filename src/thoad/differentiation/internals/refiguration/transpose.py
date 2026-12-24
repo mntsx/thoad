@@ -70,7 +70,7 @@ class TXBackward0(ContractiveFunction):
 
         ### Carry out instrumental operations
         ndim: int = len(self._shape0)
-        dim0: int = ndim - 1
+        dim0: int = ndim - 2
         dim1: int = ndim - 1
         # create composed einsum indices
         composed_range: list[int] = list(range(ndim))

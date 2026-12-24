@@ -8,7 +8,10 @@ from torch import Tensor
 from thoad.differentiation.engine.broadcasting.alignment import shape_align_indep
 from thoad.differentiation.internals.base import ContractiveFunction
 from thoad.differentiation.internals.utils.denull import denull_tensor
-from thoad.differentiation.internals.utils.derivate import gelu_derivate
+from thoad.differentiation.internals.utils.derivate import (
+    gelu_derivate,
+    gelu_tanh_derivate,
+)
 from thoad.typing import Shape, Indep, Notation, IDData
 
 
@@ -62,7 +65,7 @@ class GeluXBackward0(ContractiveFunction):
         # checks
         assert self._context is not None
         # load context
-        saved_approximate: Tensor = self._context["saved_approximate"]
+        saved_approximate: str = self._context["saved_approximate"]
         saved_self: Tensor = self._context["saved_self"]
         # process context
         input: Tensor = denull_tensor(
@@ -70,7 +73,7 @@ class GeluXBackward0(ContractiveFunction):
         )
         # save processed context
         processed_context: dict[str, Any] = dict()
-        processed_context["aproximate"] = saved_approximate
+        processed_context["approximate"] = saved_approximate
         processed_context["input"] = input
         self._processed_context = processed_context
 
@@ -81,13 +84,18 @@ class GeluXBackward0(ContractiveFunction):
         assert self._shape0 is not None
         assert self._processed_context is not None
         ### Read context
+        approximate: str = self._processed_context["approximate"]
         input: Tensor = self._processed_context["input"]
 
         ### Carry out instrumental operations
         ndim: int = input.ndim
 
         ### Instantiate derivative
-        derivative: Tensor = gelu_derivate(tensor=input, order=order)
+        derivative: Tensor
+        if approximate == "tanh":
+            derivative = gelu_tanh_derivate(tensor=input, order=order)
+        else:
+            derivative = gelu_derivate(tensor=input, order=order)
 
         ### Create einstein notation
         einstein_external: Tuple[int, ...] = tuple(range(ndim))

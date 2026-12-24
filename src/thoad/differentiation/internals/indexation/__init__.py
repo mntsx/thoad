@@ -1,3 +1,4 @@
+from thoad.differentiation.internals.indexation.alias import AliasXBackward0
 from thoad.differentiation.internals.indexation.clone import CloneXBackward0
 
 # from thoad.differentiation.internals.indexation.gather import

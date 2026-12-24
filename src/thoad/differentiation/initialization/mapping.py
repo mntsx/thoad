@@ -45,6 +45,7 @@ from thoad.differentiation.internals.exponentiation import (
     SqrtXBackward0,
 )
 from thoad.differentiation.internals.indexation import (
+    AliasXBackward0,
     CloneXBackward0,
     IndexSelectXBackward0,
     SelectXBackward0,
@@ -178,6 +179,12 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     # torch.clone, Tensor.clone
     aux = torch.clone(input=TA)
     xfn_type = CloneXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # [...], [:, :]
+    aux = TB[...]
+    xfn_type = AliasXBackward0
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
@@ -441,6 +448,13 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
+    # torch.nn.functional.scaled_dot_product_attention (masked rows are zeroed)
+    if hasattr(torch, "_safe_softmax"):
+        aux = getattr(torch, "_safe_softmax")(TA, dim=0)
+        xfn_type = SoftmaxXBackward0
+        gfn = aux.grad_fn
+        assert gfn is not None
+        mapper[type(gfn)] = xfn_type
     # torch.nn.LogSoftmax, torch.nn.functional.log_softmax
     aux = torch.nn.functional.log_softmax(input=TA, dim=0)
     xfn_type = LogSoftmaxXBackward0

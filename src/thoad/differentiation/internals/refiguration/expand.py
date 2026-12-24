@@ -152,11 +152,10 @@ class ExpandXBackward0(DirectFunction):
                 einsum_source_indices.extend(range(idx0, idx1, 1))
                 einsum_target_indices.extend(range(idx0, idx1, 1))
             idx0 = idx1
-            for d in new_indep:
+            for i, d in enumerate(new_indep):
                 if d is not None:
-                    d_shift: int = 1 + dim_gap + d
-                    preview[d_shift] = max(preview[d_shift], new_shape[d])
-                    posview[d_shift] = max(posview[d_shift], new_shape[d])
+                    preview[1 + i] = max(preview[1 + i], new_shape[d])
+                    posview[1 + i] = max(posview[1 + i], new_shape[d])
             new_shapes.append(new_shape)
             new_indeps.append(new_indep)
         ### sum repetitions in distribute dimensions

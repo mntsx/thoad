@@ -6,6 +6,9 @@ from typing import Tuple, Union
 import torch
 from torch import Tensor
 
+# Internal dependencies
+from thoad.differentiation.internals.utils.combinatorics import set_partitions
+
 
 def softmax_derivate(input: Tensor, n: int) -> Tensor:
     r"""
@@ -151,62 +154,57 @@ def softmax_derivate(input: Tensor, n: int) -> Tensor:
     return full_deriv
 
 
-def reduced_softmax_derivate(input: torch.Tensor, order: int) -> torch.Tensor:
+def categorical_cumulants(probabilities: Tensor, order: int) -> Tensor:
     r"""
-    Analytic n-th derivative of softmax via one integer‑indexed einsum:
-      D^n s_c = sum_k s_k ∏_{m=0..n} (δ_{k,dim_m} - s_{dim_m}),
-    where dim_0 ≡ c, dim_1..dim_n ≡ j₁..jₙ.
-    Supports arbitrary order ≥ 0.
+    Joint cumulants of the one-hot encoding e of a categorical variable:
+      k(e_j1, ..., e_jn) = sum_P (-1)^(|P|-1) (|P|-1)! prod_{B in P} E[prod_{m in B} e_jm]
+    where P are the partitions of {1, ..., n} and E[prod_{m in B} e_jm] is s_j if all the
+    indices of the block are equal to j (0 otherwise).
+
+    They are the n-th derivatives of log(sum_k exp(x_k)) for s = softmax(x).
+
+    Args:
+        probabilities (Tensor): shape (B, C)
+        order (int): number of variables n >= 1
+
+    Returns:
+        Tensor: shape (B, C, ..., C)
     """
-    eps = float(torch.finfo(torch.float32).eps)
-
-    # 1) clamp & flatten batch
-    s: Tensor = input.clamp(min=eps, max=1 - eps)
-    batch_shape: Tuple[int, ...]
+    assert order >= 1
+    B: int
     C: int
-    batch_shape, C = tuple(s.shape[:-1]), s.shape[-1]
-    flat: Tensor = s.reshape(-1, C)  # (B, C)
-    B = flat.shape[0]
+    B, C = probabilities.shape
+    device: torch.device = probabilities.device
+    # moments of each block size: s_j1 * delta(j1, ..., jm)
+    moments: list[Tensor] = list()
+    diagonal: Tensor = torch.arange(C, device=device)
+    for size in range(1, order + 1):
+        moment: Tensor = torch.zeros(
+            size=(B, *((C,) * size)), dtype=probabilities.dtype, device=device
+        )
+        moment[(slice(None), *((diagonal,) * size))] = probabilities
+        moments.append(moment)
+    cumulants: Tensor = torch.zeros_like(moments[-1])
+    output_subs: list[int] = list(range(1 + order))
+    for blocks in set_partitions(size=order):
+        einsum_args: list[object] = list()
+        for block in blocks:
+            einsum_args.extend([moments[len(block) - 1], [0, *(1 + d for d in block)]])
+        sign: int = (-1) ** (len(blocks) - 1)
+        coefficient: int = sign * math.factorial(len(blocks) - 1)
+        cumulants += coefficient * torch.einsum(*einsum_args, output_subs)
+    return cumulants
 
-    # 0th derivative is just the softmax itself
-    if order == 0:
-        return flat.reshape(*batch_shape, C)
 
-    # 2) build diff[b,k,x] = δ_{k,x} - s[b,x]
-    id_mat: Tensor = torch.eye(C, device=s.device, dtype=s.dtype)
-    diff: Tensor = id_mat.unsqueeze(0).expand(B, C, C) - flat.unsqueeze(1)  # (B,k,x)
-
-    # 3) set up integer subscripts for einsum
-    #    dims: 0=batch, 1=k, 2=c, 3..(2+order)=j₁..jₙ
-    operands: list[Tensor] = []
-    subscriptss: list[list[int]] = []
-
-    # a) the s_k term: shape (B,k) → dims [0,1]
-    operands.append(flat)
-    subscriptss.append([0, 1])
-
-    # b) the (δ - s) factor for the c‑index: shape (B,k,c) → dims [0,1,2]
-    operands.append(diff)
-    subscriptss.append([0, 1, 2])
-
-    # c) one more (δ - s) for each derivative axis j₁…jₙ:
-    #    shape (B,k,c) but assign its last dim to 3,4,…,2+order
-    for m in range(order):
-        operands.append(diff)
-        subscriptss.append([0, 1, 3 + m])
-
-    # output should keep batch=0, then c=2, then j₁..jₙ = 3..(2+order)
-    output_subs: list[int] = [0, 2] + [3 + m for m in range(order)]
-
-    # 4) perform einsum: sum over k=1 dimension 1
-    #    torch.einsum(x1, subs1, x2, subs2, …, out_subs)
-    einsum_args: list[object] = []
-    for operand, subs in zip(operands, subscriptss):
-        einsum_args.extend([operand, subs])
-    einsum_args.append(output_subs)
-
-    deriv: Tensor = torch.einsum(*einsum_args)
-    # deriv shape: (B, C, *[C]*order)
-
-    # 5) reshape back to original batch dims
-    return deriv.reshape(*batch_shape, C, *([C] * order))
+def reduced_softmax_derivate(input: Tensor, order: int) -> Tensor:
+    r"""
+    Analytic n-th derivative of softmax. As softmax is the gradient of
+    log(sum_k exp(x_k)), D^n s_c(j1, ..., jn) is the joint cumulant of order n + 1 of
+    (c, j1, ..., jn).
+    Supports arbitrary order >= 0.
+    """
+    batch_shape: Tuple[int, ...] = tuple(input.shape[:-1])
+    C: int = input.shape[-1]
+    flat: Tensor = input.reshape(-1, C)  # (B, C)
+    derivative: Tensor = categorical_cumulants(probabilities=flat, order=(order + 1))
+    return derivative.reshape(*batch_shape, C, *([C] * order))

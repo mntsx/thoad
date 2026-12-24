@@ -53,7 +53,8 @@ class RepeatXBackward0(DirectFunction):
             )
         # ensure distribution of repeated dimensions
         projected_indep = tuple(
-            d if repetitions[i] == 1 else None for i, d in enumerate(projected_indep)
+            d if d is not None and repetitions[d] == 1 else None
+            for d in projected_indep
         )
         # save as class attributes
         self._shape0 = projected_shape
@@ -85,6 +86,9 @@ class RepeatXBackward0(DirectFunction):
         saved_self_sym_sizes = self._context["saved_self_sym_sizes"]
         # process context
         input_shape: Shape = denull_shape(shape=saved_self_sym_sizes)
+        # repetitions can add dimensions on the left
+        gap: int = len(saved_repeats) - len(input_shape)
+        input_shape = (*(gap * (1,)), *input_shape)
         output_shape: Tuple[int, ...] = tuple(
             size * reps for (size, reps) in zip(input_shape, saved_repeats)
         )
@@ -119,7 +123,7 @@ class RepeatXBackward0(DirectFunction):
         variable_view: list[int] = list()
         for d, (size, reps) in enumerate(zip(output_shape, repetitions)):
             if d not in output_indep:
-                variable_view.extend((size // reps, reps))
+                variable_view.extend((reps, size // reps))
         ### gather new shapes, new indeps and view for the new derivative
         new_shapes: list[Shape] = list()
         new_indeps: list[Indep] = list()
@@ -139,7 +143,7 @@ class RepeatXBackward0(DirectFunction):
                 new_indep = output_indep
                 idx1 += len(variable_view)
                 einsum_source_indices.extend(range(idx0, idx1, 1))
-                einsum_target_indices.extend(range(idx0, idx1, 2))
+                einsum_target_indices.extend(range(idx0 + 1, idx1, 2))
             else:
                 distributed_shape: Shape = tuple(
                     sz for d, sz in enumerate(shape) if d not in indep
@@ -151,9 +155,9 @@ class RepeatXBackward0(DirectFunction):
                 einsum_source_indices.extend(range(idx0, idx1, 1))
                 einsum_target_indices.extend(range(idx0, idx1, 1))
             idx0 = idx1
-            for d in new_indep:
+            for i, d in enumerate(new_indep):
                 if d is not None:
-                    view[(1 + d)] = max(view[(1 + d)], shape[d])
+                    view[(1 + i)] = max(view[(1 + i)], shape[d])
             new_shapes.append(new_shape)
             new_indeps.append(new_indep)
         ### sum repetitions in distribute dimensions

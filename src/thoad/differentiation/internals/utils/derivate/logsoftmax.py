@@ -5,6 +5,11 @@ from typing import Tuple, Union
 import torch
 from torch import Tensor
 
+# Internal dependencies
+from thoad.differentiation.internals.utils.derivate.softmax import (
+    categorical_cumulants,
+)
+
 
 def logsoftmax_derivate(input: Tensor, n: int) -> Tensor:
     r"""
@@ -173,69 +178,23 @@ def logsoftmax_derivate(input: Tensor, n: int) -> Tensor:
     return out.view(N, *(N,) * n)
 
 
-def reduced_logsoftmax_derivate(
-    input: torch.Tensor, order: int, eps: float = 1e-6
-) -> torch.Tensor:
+def reduced_logsoftmax_derivate(input: Tensor, order: int) -> Tensor:
     r"""
-    n‑th derivatives of log‑softmax (ℓ_i = x_i − log∑ₖe^{xₖ}) via one integer‑indexed
-    einsum.
-    - order=0: returns ℓ (the log‑softmax values).
-    - order=1: returns Jacobian ∂ℓ_i/∂x_j = δ_{i,j} − s_j.
-    - order≥2: returns ∂ⁿℓ_i/∂x_{j₁}…∂x_{jₙ}
-       = − ∑ₖ sₖ ∏ₘ (δ_{k,jₘ} − s_{jₘ}),
-      shaped (… , C, C, …, C) with (order+1) C‑axes.
+    n-th derivatives of log-softmax (l_i = x_i - log(sum_k exp(x_k))).
+    - order=0: returns l (the log-softmax values).
+    - order=1: returns the jacobian dl_i/dx_j = delta_{i,j} - s_j.
+    - order>=2: returns minus the n-th derivative of log(sum_k exp(x_k)), that is the
+      joint cumulant of (j1, ..., jn) and does not depend on i.
+    The result is shaped (..., C, C, ..., C) with (order + 1) C-axes.
     """
-    # 1) compute & clamp softmax probabilities
-    s: Tensor = input.softmax(dim=-1).clamp(min=eps, max=1 - eps)
-    batch_shape: Tuple[int, ...]
-    C: int
-    batch_shape, C = tuple(s.shape[:-1]), s.shape[-1]
-    flat: Tensor = s.reshape(-1, C)  # (B, C)
-    B = flat.shape[0]
-
-    # 0th derivative = log‑softmax values
+    batch_shape: Tuple[int, ...] = tuple(input.shape[:-1])
+    C: int = input.shape[-1]
     if order == 0:
-        # ℓ = x − logsumexp(x)
-        logz: Tensor = torch.logsumexp(input, dim=-1, keepdim=True)
-        l: Tensor = input - logz
-        return l.reshape(*batch_shape, C)
-
-    # 2) diff[b,k,j] = δ_{k,j} − s[b,j]
-    eye: Tensor = torch.eye(C, device=input.device, dtype=input.dtype)
-    diff: Tensor = eye.unsqueeze(0).expand(B, C, C) - flat.unsqueeze(1)  # (B, k, j)
-
-    # 1st derivative: Jacobian
+        return input - torch.logsumexp(input, dim=-1, keepdim=True)
+    s: Tensor = input.softmax(dim=-1).reshape(-1, C)  # (B, C)
+    derivative: Tensor = -categorical_cumulants(probabilities=s, order=order)
+    derivative = derivative.unsqueeze(1)
     if order == 1:
-        # ∂ℓ_i/∂x_j = δ_{i,j} − s_j  → diff[b,i,j]
-        return diff.reshape(*batch_shape, C, C)
-
-    # 3) build integer‑indexed einsum for ∑ₖ sₖ · ∏ₘ diff[..., k, jₘ]
-    #
-    # dims: 0 = batch, 1 = k, 2..(2+order-1) = j₁..jₙ
-    operands: list[Tensor] = []
-    subscriptss: list[list[int]] = []
-
-    # a) the sₖ term: shape (B,k)
-    operands.append(flat)
-    subscriptss.append([0, 1])
-
-    # b) one diff for each derivative axis j₁…jₙ
-    for m in range(order):
-        operands.append(diff)
-        subscriptss.append([0, 1, 2 + m])
-
-    # output keeps batch=0, then output‑index i=???
-    #   for order>=2, ∂ⁿℓ_i is independent of i, so we broadcast across i
-    #   j‑axes occupy dims 2..(2+order-1)
-    output_subs: list[int] = [0] + [2 + m for m in range(order)]
-
-    # 4) sum over k=1
-    einsum_args: list[object] = []
-    for op, subs in zip(operands, subscriptss):
-        einsum_args.extend([op, subs])
-    einsum_args.append(output_subs)
-
-    base: Tensor = torch.einsum(*einsum_args)  # (B, C,…,C) but actually (B,[C]^order)
-    # 5) attach minus‐sign and broadcast over the i‑axis
-    deriv: Tensor = -base.unsqueeze(1).expand(B, C, *([C] * order))
-    return deriv.reshape(*batch_shape, C, *([C] * order))
+        derivative = derivative + torch.eye(C, dtype=s.dtype, device=s.device)
+    derivative = derivative.expand(s.shape[0], C, *([C] * order))
+    return derivative.reshape(*batch_shape, C, *([C] * order))

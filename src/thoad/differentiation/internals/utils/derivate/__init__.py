@@ -1,5 +1,12 @@
+from thoad.differentiation.internals.utils.derivate.chain import (
+    elementwise_chain_derivate,
+    reduced_chain_derivate,
+)
 from thoad.differentiation.internals.utils.derivate.cos import cos_derivate
-from thoad.differentiation.internals.utils.derivate.gelu import gelu_derivate
+from thoad.differentiation.internals.utils.derivate.gelu import (
+    gelu_derivate,
+    gelu_tanh_derivate,
+)
 from thoad.differentiation.internals.utils.derivate.glu import reduced_glu_derivate
 from thoad.differentiation.internals.utils.derivate.log import log_derivate
 from thoad.differentiation.internals.utils.derivate.logsigmoid import (
