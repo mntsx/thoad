@@ -288,3 +288,41 @@ class SmoothL1LossXBackward0(ContractiveFunction):
         )
 
         return (derivative, einstein_notation)
+
+    def _compute_internal_0_01(self) -> IDData:
+        return self._compute_crossed_internal()
+
+    def _compute_internal_0_10(self) -> IDData:
+        return self._compute_crossed_internal()
+
+    def compute_internal(self, out_id: int, inp_id: Tuple[int, ...]) -> IDData:
+        assert self._shape0 is not None
+        assert self._processed_context is not None
+        ID_data: IDData = (None, None)
+        match (out_id, inp_id):
+            case (0, (0,)):
+                ID_data = self._compute_internal_0_0()
+            case (0, (1,)):
+                ID_data = self._compute_internal_0_1()
+            case (
+                0,
+                (
+                    0,
+                    0,
+                ),
+            ):
+                ID_data = self._compute_internal_0_00()
+            case (0, (1, 1)):
+                ID_data = self._compute_internal_0_11()
+            case (
+                0,
+                (
+                    0,
+                    1,
+                ),
+            ):
+                ID_data = self._compute_internal_0_01()
+            case (0, (1, 0)):
+                ID_data = self._compute_internal_0_10()
+
+        return ID_data

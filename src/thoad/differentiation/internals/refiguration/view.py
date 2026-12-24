@@ -117,9 +117,8 @@ class ViewXBackward0(DirectFunction):
     ) -> StaticEDData:
         assert self._processed_context is not None
         # process general info about shapes and indeps
-        var_range: Tuple[int, ...] = tuple(range(len(variables)))
-        assert all(shapes[v] == self._shape0 for v in var_range if v in variables)
-        assert all(indeps[v] == self._indeps[0] for v in var_range if v in variables)
+        assert all(shapes[v] == self._shape0 for v in variables)
+        assert all(indeps[v] == self._indeps[0] for v in variables)
         output_shape: Shape = self._shape0
         output_indep: Indep = indeps[variables[0]]
         input_shape: Shape = self._processed_context["input_shape"]
@@ -277,9 +276,8 @@ class UnsafeViewXBackward0(DirectFunction):
     ) -> StaticEDData:
         assert self._processed_context is not None
         # process general info about shapes and indeps
-        var_range: Tuple[int, ...] = tuple(range(len(variables)))
-        assert all(shapes[v] == self._shape0 for v in var_range if v in variables)
-        assert all(indeps[v] == self._indeps[0] for v in var_range if v in variables)
+        assert all(shapes[v] == self._shape0 for v in variables)
+        assert all(indeps[v] == self._indeps[0] for v in variables)
         output_shape: Shape = self._shape0
         output_indep: Indep = indeps[variables[0]]
         input_shape: Shape = self._processed_context["input_shape"]

@@ -375,15 +375,17 @@ class SymInterface:
         identity_syms: list[list[SymIndex]] = list()
         identity_tensors: list[Tensor] = list()
         for sym in set((*self._mod_external_syms, *self._mod_internal_syms)):
+            # partialities that share the symbolic index
+            spreaded_syms: list[list[SymIndex]]
+            spreaded_syms = [sub for sub in self._mod_composed_syms if sym in sub]
             require_distribution: bool = True
-            require_distribution &= all(sym in sub for sub in self._mod_composed_syms)
             require_distribution &= sym not in self._external_indep_syms
             require_distribution &= sym not in self._included_indep_syms
-            require_distribution &= len(self._mod_composed_syms) > 1
+            require_distribution &= len(spreaded_syms) > 1
             if require_distribution:
                 # save symbolic indices associated to the identity tensor
                 identity_sub_syms: list[SymIndex] = [sym]
-                for composed_sub_syms in self._mod_composed_syms:
+                for composed_sub_syms in spreaded_syms:
                     new_sym: SymIndex = LinkedSymIndex(sym_index=sym)
                     composed_sub_syms[composed_sub_syms.index(sym)] = new_sym
                     identity_sub_syms.append(new_sym)

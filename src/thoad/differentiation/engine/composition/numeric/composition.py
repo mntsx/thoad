@@ -39,7 +39,6 @@ from thoad.differentiation.engine.composition.symbolic.construction import (
 from thoad.differentiation.engine.control.symmetry import reverse_permutation
 from thoad.typing import Shape, Indep, Notation, VPerm
 
-
 type AlignmentKey = Tuple[Tuple[int, ...], Tuple[Shape, ...], Tuple[Indep, ...]]
 type InternalKey = Tuple[int, Tuple[int, ...]]
 
@@ -88,7 +87,7 @@ class AlignmentCache:
             aligned_derivative: Union[None, Tensor]
             aligned_shapes: Union[None, Tuple[Shape, ...]]
             aligned_indeps: Union[None, Tuple[Indep, ...]]
-            (aligned_derivative, aligned_shapes, aligned_indeps) = semialign_derivative(
+            aligned_derivative, aligned_shapes, aligned_indeps = semialign_derivative(
                 derivative=derivative,
                 variables=range(len(variables)),
                 shapes=baseline_shapes,
@@ -245,7 +244,11 @@ class Variation:
                 )
                 sub_indeps.append(
                     tuple(
-                        d if t is not None and (h is not None or t in reduced_dims) else None
+                        (
+                            d
+                            if t is not None and (h is not None or t in reduced_dims)
+                            else None
+                        )
                         for d, t, h in zip(
                             expected_indep, tracked_indep, harmonized_indeps[iv]
                         )
@@ -272,20 +275,18 @@ class Variation:
         contracted_tensor: Tensor
         contracted_shapes: Tuple[Shape, ...]
         contracted_indeps: Tuple[Indep, ...]
-        (contracted_tensor, contracted_shapes, contracted_indeps) = (
-            contract_derivatives(
-                composed_permutation=tuple(self._composed_permutation),
-                external_derivative=self._aligned_external_derivative,
-                external_shapes=tuple(self._aligned_external_shapes),
-                external_indeps=tuple(self._aligned_external_indeps),
-                expected_indeps=expected_indeps,
-                internal_derivatives=tuple(self._internal_derivatives),
-                einstein_notations=self._einstein_notations,
-                effective_order=effective_order,
-                flexible_indeps=flexible_indeps,
-                dtype=dtype,
-                device=device,
-            )
+        contracted_tensor, contracted_shapes, contracted_indeps = contract_derivatives(
+            composed_permutation=tuple(self._composed_permutation),
+            external_derivative=self._aligned_external_derivative,
+            external_shapes=tuple(self._aligned_external_shapes),
+            external_indeps=tuple(self._aligned_external_indeps),
+            expected_indeps=expected_indeps,
+            internal_derivatives=tuple(self._internal_derivatives),
+            einstein_notations=self._einstein_notations,
+            effective_order=effective_order,
+            flexible_indeps=flexible_indeps,
+            dtype=dtype,
+            device=device,
         )
         # check coherence of composed derivative shape with shapes and indeps
         expected_view: Tuple[int, ...]
@@ -299,9 +300,11 @@ class Variation:
         assert contracted_tensor.shape == expected_view
         # sum the dimensions acquired by the internal variables due to broadcasting
         internal_variables: list[int] = [
-            iv for sub_transitions in self._variable_transitions for _, iv in sub_transitions
+            iv
+            for sub_transitions in self._variable_transitions
+            for _, iv in sub_transitions
         ]
-        (contracted_tensor, contracted_shapes, contracted_indeps) = reduce_derivative(
+        contracted_tensor, contracted_shapes, contracted_indeps = reduce_derivative(
             derivative=contracted_tensor,
             variables=tuple(range(len(self._composed_permutation))),
             shapes=contracted_shapes,
@@ -376,7 +379,7 @@ class VariationGroup:
             contracted_tensor: Tensor
             contracted_shapes: Tuple[Shape, ...]
             contracted_indeps: Tuple[Indep, ...]
-            (contracted_tensor, contracted_shapes, contracted_indeps) = V.contract(
+            contracted_tensor, contracted_shapes, contracted_indeps = V.contract(
                 harmonizer=harmonizer,
                 harmonized_indeps=harmonized_indeps,
                 internal_shapes=internal_shapes,
@@ -626,7 +629,7 @@ def compose_derivatives(
                 aligned_indeps: Tuple[Indep, ...]
                 assert all(S is not None for S in variation_external_shapes)
                 assert all(S is not None for S in variation_expected_shapes)
-                (aligned_derivative, aligned_shapes, aligned_indeps) = (
+                aligned_derivative, aligned_shapes, aligned_indeps = (
                     cache.obtain_alignment(
                         variables=tuple(ext_variables),
                         derivative=ext_tensor,

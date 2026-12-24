@@ -108,14 +108,6 @@ class PreluKernelXBackward0(ContractiveFunction):
             weight = raw_weight.broadcast_to(size=broadcasted_shape)
         condition: Tensor = input >= 0
         min_bounded_input: Tensor = torch.clamp(input=input, min=0)
-        # ---
-        squeezed_weight: Tensor = saved_weight.squeeze()
-        extended_shape: Tuple[int, ...]
-        extended_shape = tuple(
-            [s if d == 1 else 1 for d, s in enumerate(saved_self.shape)]
-        )
-        extended_weight: Tensor = squeezed_weight.view(extended_shape)
-        expanded_weight: Tensor = extended_weight.expand(saved_self.shape)
         # save processed context
         processed_context: dict[str, Any] = dict()
         processed_context["condition"] = condition

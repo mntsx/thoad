@@ -395,7 +395,7 @@ def _regularize_derivative(
     shapes: Union[None, Tuple[Shape, ...]]
     indeps: Union[None, Tuple[Indep, ...]]
     vperm: Union[None, VPerm]
-    (derivative, shapes, indeps, vperm) = _extract_EDData(data)
+    derivative, shapes, indeps, vperm = _extract_EDData(data)
     new_indeps: Tuple[Indep, ...] = tuple(len(indep) * (None,) for indep in indeps)
     depermuted_key: Tuple[Node, ...]
     depermuted_key = tuple(key[d] for d in reverse_permutation(vperm))
@@ -424,7 +424,7 @@ def _extract_EDData(data: EDData) -> PopulatedEDData:
     shapes: Union[None, Tuple[Shape, ...]]
     indeps: Union[None, Tuple[Indep, ...]]
     vperm: Union[None, VPerm]
-    (derivative, shapes, indeps, vperm) = data
+    derivative, shapes, indeps, vperm = data
     assert derivative is not None
     assert shapes is not None
     assert indeps is not None
@@ -465,7 +465,9 @@ def _reconstruct_null_derivative(
         else:  # the first derivative of the variable is null or was not retained
             shapes.append(denull_shape(shape=_populated(v.shape)))
             references.append(None)
-    indep_size: int = max([len(indep) for indep in references if indep is not None] + [0])
+    indep_size: int = max(
+        [len(indep) for indep in references if indep is not None] + [0]
+    )
     indeps: list[Indep] = list()
     for shape, reference in zip(shapes, references):
         if len(unique_key) == 1:
@@ -507,7 +509,7 @@ def _depermute_derivative(
     """
     Sort the partialities of the derivative as the variables of the key
     """
-    (derivative, shapes, indeps, vperm) = data
+    derivative, shapes, indeps, vperm = data
     depermuted_unique_key: Tuple[Node, ...]
     variables: Tuple[int, ...]
     depermuted_unique_key, variables = _unique_depermuted_key(key, vperm)
@@ -537,7 +539,7 @@ def _extend_indeps(
     """
     Append empty independent dimensions until there are `indep_size` of them
     """
-    (derivative, shapes, indeps, vperm) = data
+    derivative, shapes, indeps, vperm = data
     size: int = len(indeps[0])
     extension: int = indep_size - size
     assert extension >= 0
@@ -555,7 +557,7 @@ def _exclude_indeps(
     """
     Distribute the independent dimensions that are not present in `expected_indeps`
     """
-    (derivative, shapes, indeps, vperm) = data
+    derivative, shapes, indeps, vperm = data
     if indeps != expected_indeps:
         derivative = align_derivative(
             derivative=derivative,
@@ -768,11 +770,11 @@ class GradOperator:
         shapes: Tuple[Shape, ...]
         indeps: Tuple[Indep, ...]
         vperm: VPerm
-        (derivative, shapes, indeps, vperm) = _extract_EDData(ED_data)
+        derivative, shapes, indeps, vperm = _extract_EDData(ED_data)
         # shapes and indeps are sorted as the variables of the depermuted key
         unique_key: Tuple[Node, ...] = _unique_depermuted_key(key, vperm)[0]
         if not keep_batch:
-            (derivative, shapes, indeps, vperm) = _regularize_derivative(
+            derivative, shapes, indeps, vperm = _regularize_derivative(
                 key=key,
                 data=(derivative, shapes, indeps, vperm),
                 keep_batch=keep_batch,
@@ -814,7 +816,7 @@ class GradOperator:
                 shapes: Tuple[Shape, ...]
                 indeps: Tuple[Indep, ...]
                 vperm: VPerm
-                (derivate, shapes, indeps, vperm) = _extract_EDData(ED_data)
+                derivate, shapes, indeps, vperm = _extract_EDData(ED_data)
                 node_gradients.append(derivate)
                 node_metadatas.append((shapes, indeps, vperm))
             setattr(tensor, "hgrad", tuple(node_gradients))
@@ -894,7 +896,7 @@ class GradOperator:
                 denulled_tensor: Tensor
                 denulled_shapes: Tuple[Shape, ...]
                 denulled_indeps: Tuple[Indep, ...]
-                (denulled_tensor, denulled_shapes, denulled_indeps) = denull_derivative(
+                denulled_tensor, denulled_shapes, denulled_indeps = denull_derivative(
                     derivative=tensor,
                     variables=depermuted_variables,
                     shapes=shapes,
@@ -985,10 +987,9 @@ class GradOperator:
         internal_flexibilities: dict["Node", bool] = dict()
         for iv in V.all_ivs:
             if self._batch_optimization and iv in V.ivs:
-                internal_flexibilities[iv] = (
-                    all(len(G.intersection(V.all_ivs) - {iv}) == 0 for G in groups)
-                    and (not self._cross_terminals or len(V.all_evs) == 1)
-                )
+                internal_flexibilities[iv] = all(
+                    len(G.intersection(V.all_ivs) - {iv}) == 0 for G in groups
+                ) and (not self._cross_terminals or len(V.all_evs) == 1)
             else:
                 internal_flexibilities[iv] = False
         return internal_flexibilities
@@ -1551,7 +1552,7 @@ class GradOperator:
         unique_key, variables = _unique_depermuted_key(key, vperm)
         # undo broadcasting (partialities of a variable must have the same shape)
         positions: Tuple[int, ...] = tuple(range(len(key)))
-        (derivative, shapes, indeps) = reduce_derivative(
+        derivative, shapes, indeps = reduce_derivative(
             derivative=derivative,
             variables=positions,
             shapes=shapes,
@@ -1672,11 +1673,11 @@ class GradOperator:
         reduced_derivatives: dict[Tuple[Node, ...], EDData] = dict()
         for key, data in derivatives.items():
             if None not in data:
-                (derivative, shapes, indeps, vperm) = _extract_EDData(data)
+                derivative, shapes, indeps, vperm = _extract_EDData(data)
                 unique_key: Tuple[Node, ...]
                 variables: Tuple[int, ...]
                 unique_key, variables = _unique_depermuted_key(key, vperm)
-                (derivative, shapes, indeps) = reduce_derivative(
+                derivative, shapes, indeps = reduce_derivative(
                     derivative=derivative,
                     variables=variables,
                     shapes=shapes,
@@ -1798,13 +1799,13 @@ class GradOperator:
         ### Compute internal derivatives
         internal_derivatives: dict[Tuple[Node, Tuple[Node, ...]], Union[None, Tensor]]
         einstein_notations: dict[Tuple[Node, Tuple[Node, ...]], Union[None, Notation]]
-        (internal_derivatives, einstein_notations) = self._compute_internal_derivatives(
+        internal_derivatives, einstein_notations = self._compute_internal_derivatives(
             V=V,
             fns=fns,
             required_differentiations=required_differentiations,
         )
         # remove null dimensions expected shapes and expected indeps
-        (expected_shapes, expected_indeps, einstein_notations) = self._denull_internals(
+        expected_shapes, expected_indeps, einstein_notations = self._denull_internals(
             external_indeps=external_indeps,
             expected_shapes=expected_shapes,
             expected_indeps=expected_indeps,

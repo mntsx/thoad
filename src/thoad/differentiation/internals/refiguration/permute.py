@@ -78,11 +78,13 @@ class PermuteXBackward0(ContractiveFunction):
         derivative: Tensor = t1.sum()
 
         ### Create einstein notation
+        # dimension d of the output corresponds to dimension dims[d] of the input
         ndim: int = len(dims)
+        composed_indices: Tuple[int, ...] = tuple(dims.index(d) for d in range(ndim))
         einstein_external: Tuple[int, ...] = tuple(range(ndim))
         einstein_internal: Tuple[int, ...] = tuple()
         einstein_composed: Tuple[Tuple[int, ...], ...]
-        einstein_composed = (tuple(dims),)
+        einstein_composed = (composed_indices,)
         einstein_notation: Notation = list()
         einstein_notation.append((einstein_external, einstein_internal))
         einstein_notation.append(tuple(einstein_composed))

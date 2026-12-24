@@ -19,13 +19,13 @@ class Node:
         self._index: Union[None, int] = None
         # only for representation
         self._link: Union[None, "MultiEdge"] = None  # only for terminal nodes
-        self._leaf_shape: Union[None, Tuple[int, ...]] = None
+        self._shape: Union[None, Tuple[int, ...]] = None
         return None
 
     def __str__(self) -> str:
         string: str
         if self._multiedge is None:
-            string = f"<Node[{self._leaf_shape}<-{self._link}]>"
+            string = f"<Node[{self._shape}<-{self._link}]>"
         else:
             string = f"<Node[{self._multiedge}]({self._index})>"
         return string
@@ -50,7 +50,11 @@ class Node:
 
     def link(self, edge: "MultiEdge", shape: Tuple[int, ...]) -> None:
         self._link = edge
-        self._leaf_shape = shape
+        self._shape = shape
+        return None
+
+    def register_shape(self, shape: Tuple[int, ...]) -> None:
+        self._shape = shape
         return None
 
     @property
@@ -58,7 +62,7 @@ class Node:
         """
         Shape of the tensor represented by the node (None if it is not available)
         """
-        shape: Union[None, Tuple[int, ...]] = self._leaf_shape
+        shape: Union[None, Tuple[int, ...]] = self._shape
         if self._multiedge is not None:
             metadata: Tuple[Any, ...]
             metadata = getattr(self._multiedge.gfn, "_input_metadata", tuple())

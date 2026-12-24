@@ -96,9 +96,8 @@ class ExpandXBackward0(DirectFunction):
     ) -> StaticEDData:
         assert self._processed_context is not None
         ### process general info about shapes and indeps
-        var_range: Tuple[int, ...] = tuple(range(len(variables)))
-        assert all(shapes[v] == self._shape0 for v in var_range if v in variables)
-        assert len(set(indeps[v] for v in var_range if v in variables)) == 1
+        assert all(shapes[v] == self._shape0 for v in variables)
+        assert len(set(indeps[v] for v in variables)) == 1
         output_shape: Shape = self._shape0
         output_indep: Indep = indeps[variables[0]]
         assert output_indep == self._indeps[0]

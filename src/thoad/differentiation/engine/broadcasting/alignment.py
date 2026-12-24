@@ -948,7 +948,7 @@ def align_derivative(
         unbroadcasted_shapes = tuple(shapes)
         unbroadcasted_indeps = tuple(indeps)
     else:
-        (unbroadcasted_derivative, unbroadcasted_shapes, unbroadcasted_indeps) = (
+        unbroadcasted_derivative, unbroadcasted_shapes, unbroadcasted_indeps = (
             unbroadcast_derivative(
                 derivative=derivative,
                 variables=variables,
@@ -980,7 +980,7 @@ def align_derivative(
         permuted_shapes = unbroadcasted_shapes
         permuted_indeps = unbroadcasted_indeps
     else:
-        (permuted_derivative, permuted_shapes, permuted_indeps) = permute_derivative(
+        permuted_derivative, permuted_shapes, permuted_indeps = permute_derivative(
             derivative=unbroadcasted_derivative,
             variables=variables,
             shapes=unbroadcasted_shapes,
@@ -1052,7 +1052,7 @@ def semialign_derivative(
         unbroadcasted_shapes = tuple(shapes)
         unbroadcasted_indeps = tuple(indeps)
     else:
-        (unbroadcasted_derivative, unbroadcasted_shapes, unbroadcasted_indeps) = (
+        unbroadcasted_derivative, unbroadcasted_shapes, unbroadcasted_indeps = (
             unbroadcast_derivative(
                 derivative=derivative,
                 variables=variables,
@@ -1070,7 +1070,7 @@ def semialign_derivative(
         permuted_shapes = unbroadcasted_shapes
         permuted_indeps = unbroadcasted_indeps
     else:
-        (permuted_derivative, permuted_shapes, permuted_indeps) = permute_derivative(
+        permuted_derivative, permuted_shapes, permuted_indeps = permute_derivative(
             derivative=unbroadcasted_derivative,
             variables=variables,
             shapes=unbroadcasted_shapes,
