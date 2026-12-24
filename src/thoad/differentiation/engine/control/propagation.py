@@ -24,6 +24,7 @@ class BackpropOrchestrator:
         self._expansion_candidates: set[MultiEdge] = set()
         # configuration attibutes
         self._terminal_groups: list[set[Node]] = list()
+        self._enforced_groups: list[set[Node]] = list()
         self._bloking_keys: set[Tuple[Node, ...]] = set()
         # instrumental interfaces
         self._grad_operator: GradOperator = GradOperator()
@@ -257,26 +258,9 @@ class BackpropOrchestrator:
                         i += 1
                 new_groups.append(current)
             groups = new_groups
-        # determine which frontier nodes need to be crossed in order for future
-        #   user-required crossing of terminal nodes
-        enforced_groups: list[set[Node]] = [set() for _ in self._terminal_groups]
-
-        def _join_terminals(node: Node, path: set[Node]) -> None:
-            childs: set[Node] = node.childs
-            if len(childs) > 0:
-                for child in childs:
-                    new_path: set[Node] = set((*path, child))
-                    _join_terminals(node=child, path=new_path)
-            else:
-                for i, group in enumerate(self._terminal_groups):
-                    if node in group:
-                        enforced_groups[i] |= path
-
-        assert self._graph is not None
-        for start_node in self._graph.nodes:
-            if any(c in frontier for c in start_node.childs):
-                _join_terminals(node=start_node, path={start_node})
-        groups.extend(enforced_groups)
+        # determine which nodes need to be crossed in order for future user-required
+        #   crossing of terminal nodes (those that lead to some terminal of the group)
+        groups.extend(set(group) for group in self._enforced_groups)
         # remove redundant groups
         reduced_groups: list[set[Node]] = []
         seen: set[frozenset[Node]] = set()
@@ -293,6 +277,14 @@ class BackpropOrchestrator:
 
         return groups
 
+    def _collect_pending_nodes(self, edges: Iterable[MultiEdge]) -> set[Node]:
+        """
+        This function collects the nodes whose derivatives are stored, except for those
+        that are consumed by the edges about to be expanded.
+        """
+        consumed_edges: set[MultiEdge] = {*self._expanded_edges, *edges}
+        return {N for N in self._expanded_nodes if N.multiedge not in consumed_edges}
+
     def _expand_nodes(self) -> None:
         # if exists direct function among candidates -> expand only direct functions
         candidates: list[MultiEdge] = list(self._expansion_candidates)
@@ -300,10 +292,11 @@ class BackpropOrchestrator:
         groups: list[set["Node"]]
         direct_checks: list[bool] = ["direct" in E.xfn.method for E in candidates]
         if any(direct_checks):
-            frontier.update(set((T for E in candidates for T in E.filtered_targets)))
             for E, check in zip(candidates, direct_checks):
-                groups = self._group_by_dependencies(frontier=frontier)
                 if check:
+                    frontier = set(E.filtered_targets)
+                    frontier |= self._collect_pending_nodes(edges=[E])
+                    groups = self._group_by_dependencies(frontier=frontier)
                     self._grad_operator.direct_update(
                         fn=E.xfn,
                         sources=E.sources,
@@ -325,7 +318,9 @@ class BackpropOrchestrator:
                 frontier.update(E.filtered_targets)
                 fns[E.xfn] = (sources, targets)
 
-            groups = self._group_by_dependencies(frontier=frontier)
+            groups = self._group_by_dependencies(
+                frontier=(frontier | self._collect_pending_nodes(edges=candidates))
+            )
             self._grad_operator.contractive_update(fns=fns, groups=groups)
             self._expanded_nodes.update(frontier)
             self._expanded_edges.update(candidates)
@@ -377,6 +372,13 @@ class BackpropOrchestrator:
                     )
                 node_group.add(node)
             self._terminal_groups.append(node_group)
+        dependencies: dict[Node, set[Node]] = dict()
+        if len(self._terminal_groups) > 0:
+            dependencies = {N: N.collect_dependencies() for N in self._graph.nodes}
+        self._enforced_groups = [
+            {N for N, deps in dependencies.items() if not deps.isdisjoint(node_group)}
+            for node_group in self._terminal_groups
+        ]
         # initialize variable retentions
         self._grad_operator.initialize_retentions(
             order=order,
@@ -386,13 +388,15 @@ class BackpropOrchestrator:
         self._grad_operator.initialize_hooks()
 
         ### Progapage
-        max_steps: int = 300
+        nodes: set[Node] = self._graph.nodes
+        max_steps: int = len(self._graph.edges)  # at least one is expanded per step
         counter: int = 0
         all_expanded: bool = False
         while counter < max_steps and not all_expanded:
             self._step()
-            all_expanded: bool = len(self._graph.nodes - self._expanded_nodes) == 0
+            all_expanded = len(nodes - self._expanded_nodes) == 0
             counter += 1
+        assert all_expanded
         self._grad_operator.attach_gradients()
         self._propagated = True
 

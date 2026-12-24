@@ -6,7 +6,7 @@ import torch
 from torch import Tensor
 
 # Internal dependencies
-from thoad.graph.structures import Node, MultiEdge
+from thoad.graph.structures import LinkMultiEdge, LinkNode, MultiEdge, Node
 from thoad.differentiation.initialization.assignment import FunctionTranscoder
 from thoad.differentiation.internals.base import ExtendedAutogradFunction
 from thoad.typing import AutogradFunction
@@ -22,6 +22,8 @@ class Graph:
         self._nodes: dict[Tuple[Union[Tensor, AutogradFunction], int], Node] = dict()
         self._terminals: dict[Node, Tensor] = dict()
         self._edges: dict[AutogradFunction, MultiEdge] = dict()
+        self._link_nodes: list[LinkNode] = list()
+        self._link_edges: list[LinkMultiEdge] = list()
         self._initial_node: Node = self._build()
         self._transcoder = FunctionTranscoder()
         return None
@@ -34,9 +36,21 @@ class Graph:
         (its "parents" in PyTorch's backward graph), create/lookup each parent
         as a Node, then create/lookup the MultiEdge for the current grad_fn,
         register parent _ current. Recurse on each parent node.
+        If the same parent appears more than once among the next_functions, each of
+        its occurrences is represented by a LinkNode connected to it by an identity.
         """
         nodes: dict[Tuple[Union[Tensor, AutogradFunction], int], Node] = {}
         edges: dict[AutogradFunction, MultiEdge] = {}
+
+        def build_link(curr_fn: AutogradFunction, node: Node) -> LinkNode:
+            link_node: LinkNode = LinkNode(node=node)
+            link_edge: LinkMultiEdge = LinkMultiEdge(curr_fn)
+            link_node.register_multiedge(multiedge=link_edge, index=0)
+            link_edge.register_source(output_idx=0, node=link_node)
+            link_edge.register_target(input_idx=0, node=node)
+            self._link_nodes.append(link_node)
+            self._link_edges.append(link_edge)
+            return link_node
 
         def build_node(curr_fn: AutogradFunction, idx: int) -> Node:
             # if there's no function (leaf), skip
@@ -57,6 +71,8 @@ class Graph:
                     me.register_target(input_idx=input_idx, node=None)
                     continue
                 child_node: Node = build_node(child_fn, child_idx)
+                if curr_fn.next_functions.count((child_fn, child_idx)) > 1:
+                    child_node = build_link(curr_fn=curr_fn, node=child_node)
                 me.register_target(input_idx=input_idx, node=child_node)
             if len(curr_fn.next_functions) == 0:
                 assert "variable" in dir(curr_fn)
@@ -93,7 +109,7 @@ class Graph:
         dtype: torch.dtype,
         device: torch.device,
     ) -> None:
-        for E in self._edges.values():
+        for E in self.edges:
             E.transcode(
                 transcoder=self._transcoder,
                 order=order,
@@ -108,7 +124,7 @@ class Graph:
 
     @property
     def nodes(self) -> set[Node]:
-        return set(self._nodes.values())
+        return set((*self._nodes.values(), *self._link_nodes))
 
     @property
     def terminals(self) -> dict[Node, Tensor]:
@@ -116,7 +132,7 @@ class Graph:
 
     @property
     def edges(self) -> set[MultiEdge]:
-        return set(self._edges.values())
+        return set((*self._edges.values(), *self._link_edges))
 
     def find_node(self, tensor: Tensor, raw: bool = False) -> Node:
         grad_fn: Union[None, AutogradFunction] = tensor.grad_fn
@@ -144,7 +160,8 @@ class Graph:
         if target_node is None:
             for node in self._nodes.values():
                 if node.multiedge is not None:
-                    if node.multiedge.gfn == grad_fn:
+                    is_output: bool = node.index == tensor.output_nr
+                    if node.multiedge.gfn == grad_fn and is_output:
                         target_node = node
         if target_node is None:
             raise ValueError(

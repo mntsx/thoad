@@ -15,6 +15,7 @@ from thoad.differentiation.internals.base import (
 from thoad.differentiation.engine.composition.numeric.composition import Loader
 from thoad.differentiation.engine.broadcasting.alignment import (
     align_derivative,
+    reduce_derivative,
     unify_indeps,
 )
 from thoad.differentiation.engine.broadcasting.figuration import (
@@ -26,6 +27,7 @@ from thoad.differentiation.engine.control.symmetry import (
     find_variable_permutation,
     reverse_permutation,
 )
+from thoad.differentiation.internals.utils.denull import denull_shape
 from thoad.graph.structures import Node, MultiEdge
 from thoad.typing import (
     AutogradFunction,
@@ -247,16 +249,16 @@ def _initialize_derivative(
     assert order >= 1
     if order == 1:
         derivative = torch.eye(numel, dtype=dtype, device=device)
+        # apply gradient
+        if gradient is not None:
+            assert tensor.shape == gradient.shape
+            flat_gradient: Tensor = gradient.flatten().unsqueeze(dim=0)
+            derivative = flat_gradient.to(dtype=dtype, device=device) @ derivative
+            grad_shape = (1, *shape)
         derivative = derivative.reshape(shape=grad_shape)
         shapes = (tuple(shape),)
         indeps = (tuple(range(ndim)),) if batch else (tuple(),)
         vperm = (0,)
-        # apply gradient
-        if gradient is not None:
-            assert tensor.shape == gradient.shape
-            flat_gradient: Tensor = gradient.flatten()
-            flat_gradient = flat_gradient.unsqueeze(dim=0)
-            derivative = flat_gradient @ derivative
 
     return (derivative, shapes, indeps, vperm)
 
@@ -412,7 +414,7 @@ def _regularize_derivative(
         expected_indeps=new_indeps,
         keepdim=keep_batch,
     )
-    new_vperm: VPerm = tuple(range(len(key)))
+    new_vperm = vperm if keep_vperm else tuple(range(len(key)))
     new_data: EDData = (new_derivative, shapes, new_indeps, new_vperm)
     return new_data
 
@@ -430,36 +432,53 @@ def _extract_EDData(data: EDData) -> PopulatedEDData:
     return (derivative, shapes, indeps, vperm)
 
 
+def _unique_depermuted_key(
+    key: Tuple[Node, ...], vperm: VPerm
+) -> Tuple[Tuple[Node, ...], Tuple[int, ...]]:
+    """
+    Returns the distinct variables of the key, in the order followed by the shapes and
+    indeps of its derivative data, and the position of each partiality among them.
+    """
+    depermuted_key: Tuple[Node, ...]
+    depermuted_key = tuple(key[d] for d in reverse_permutation(vperm))
+    unique_key: Tuple[Node, ...] = tuple(dict.fromkeys(depermuted_key))
+    return (unique_key, tuple(unique_key.index(v) for v in depermuted_key))
+
+
 def _reconstruct_null_derivative(
     registry: dict[Tuple[Node, ...], EDData],
     key: Tuple[Node, ...],
+    primal_size: int,
     dtype: torch.dtype,
     device: torch.device,
 ) -> PopulatedEDData:
-    assert all((v,) in registry for v in key)
-    var_num_map: dict[Node, int]
-    var_num_map = {v: i for i, v in enumerate(dict.fromkeys(key))}
-    num_variables: Tuple[int, ...] = tuple(var_num_map[v] for v in key)
+    unique_key: Tuple[Node, ...]
+    num_variables: Tuple[int, ...]
+    unique_key, num_variables = _unique_depermuted_key(key, tuple(range(len(key))))
     shapes: list[Shape] = list()
+    references: list[Union[None, Indep]] = list()
+    for v in unique_key:
+        reference_data: EDData = registry.get((v,), (None, None, None, None))
+        if None not in reference_data:
+            shapes.append(_populated(reference_data[1])[0])
+            references.append(_populated(reference_data[2])[0])
+        else:  # the first derivative of the variable is null or was not retained
+            shapes.append(denull_shape(shape=_populated(v.shape)))
+            references.append(None)
+    indep_size: int = max([len(indep) for indep in references if indep is not None] + [0])
     indeps: list[Indep] = list()
-    primal_size: Union[None, int] = None
-    for v in var_num_map.keys():
-        reference_data: PopulatedEDData = _extract_EDData(registry[(v,)])
-        assert primal_size is None or primal_size == reference_data[0].shape[0]
-        primal_size = reference_data[0].shape[0]
-        # primal_size = reference_data[0].shape[0]
-        shapes.append(reference_data[1][0])
-        if len(set(key)) == 1:
-            indeps.append(tuple(range(len(reference_data[1][0]))))
+    for shape, reference in zip(shapes, references):
+        if len(unique_key) == 1:
+            indeps.append(tuple(range(len(shape))))
         else:
-            indeps.append(reference_data[2][0])
-    assert primal_size is not None
+            indep: Indep = tuple() if reference is None else reference
+            indeps.append((*indep, *((indep_size - len(indep)) * (None,))))
     for indepT in zip(*indeps):
         indepT_sizes: set[int] = set()
         for i, d in enumerate(indepT):
             if d is not None:
                 indepT_sizes.add(shapes[i][d])
-        assert len(indepT_sizes) == 1
+        assert len(indepT_sizes) <= 1
     # calculate differnetial expected view
     view: Tuple[int, ...]
     view, _ = calculate_shapes(
@@ -475,6 +494,82 @@ def _reconstruct_null_derivative(
     return (derivative, tuple(shapes), tuple(indeps), vperm)
 
 
+def _node_shape(node: Node) -> Union[None, Shape]:
+    """
+    Shape used by the derivatives with respect to a node (None if it is unknown)
+    """
+    return None if node.shape is None else denull_shape(shape=node.shape)
+
+
+def _depermute_derivative(
+    key: Tuple[Node, ...], data: PopulatedEDData
+) -> PopulatedEDData:
+    """
+    Sort the partialities of the derivative as the variables of the key
+    """
+    (derivative, shapes, indeps, vperm) = data
+    depermuted_unique_key: Tuple[Node, ...]
+    variables: Tuple[int, ...]
+    depermuted_unique_key, variables = _unique_depermuted_key(key, vperm)
+    derivative = align_derivative(
+        derivative=derivative,
+        variables=variables,
+        variable_perm=vperm,
+        shapes=shapes,
+        indeps=indeps,
+        expected_shapes=shapes,
+        expected_indeps=indeps,
+        keepdim=True,
+    )
+    order: Tuple[int, ...]
+    order = tuple(depermuted_unique_key.index(v) for v in dict.fromkeys(key))
+    return (
+        derivative,
+        tuple(shapes[i] for i in order),
+        tuple(indeps[i] for i in order),
+        tuple(range(len(key))),
+    )
+
+
+def _extend_indeps(
+    key: Tuple[Node, ...], data: PopulatedEDData, indep_size: int
+) -> PopulatedEDData:
+    """
+    Append empty independent dimensions until there are `indep_size` of them
+    """
+    (derivative, shapes, indeps, vperm) = data
+    size: int = len(indeps[0])
+    extension: int = indep_size - size
+    assert extension >= 0
+    if extension > 0:
+        view: Tuple[int, ...] = tuple(derivative.shape)
+        view = (*view[: 1 + size], *(extension * (1,)), *view[1 + size :])
+        derivative = derivative.reshape(shape=view)
+        indeps = tuple((*indep, *(extension * (None,))) for indep in indeps)
+    return (derivative, shapes, indeps, vperm)
+
+
+def _exclude_indeps(
+    key: Tuple[Node, ...], data: PopulatedEDData, expected_indeps: Tuple[Indep, ...]
+) -> PopulatedEDData:
+    """
+    Distribute the independent dimensions that are not present in `expected_indeps`
+    """
+    (derivative, shapes, indeps, vperm) = data
+    if indeps != expected_indeps:
+        derivative = align_derivative(
+            derivative=derivative,
+            variables=_unique_depermuted_key(key, vperm)[1],
+            variable_perm=tuple(range(len(key))),
+            shapes=shapes,
+            indeps=indeps,
+            expected_shapes=shapes,
+            expected_indeps=expected_indeps,
+            keepdim=True,
+        )
+    return (derivative, shapes, expected_indeps, vperm)
+
+
 class GradOperator:
 
     def __init__(self) -> None:
@@ -483,6 +578,7 @@ class GradOperator:
         # AD initialization attributes
         self._order: int
         self._GO_tensor: Tensor
+        self._primal_size: int
         # AD configuration static attributes
         self._batch_optimization: bool = bool(
             getattr(config, "BATCH_OPTIMIZATION", False)
@@ -596,6 +692,7 @@ class GradOperator:
         ### Save class attributes relevant for differentiation
         self._order = order
         self._GO_tensor = tensor
+        self._primal_size = tensor.numel() if gradient is None else 1
         self._dtype = tensor.dtype
         self._device = tensor.device
 
@@ -658,44 +755,34 @@ class GradOperator:
         if key not in self._target_gradients:
             raise KeyError("No gradient saved for given key")
         ED_data: EDData = self._target_gradients[key]
-        explicit_ED_data: EDData = (None, None, None, None)
+        if None in ED_data:
+            assert all(d is None for d in ED_data)
+            ED_data = _reconstruct_null_derivative(
+                registry=self._target_gradients,
+                key=key,
+                primal_size=self._primal_size,
+                dtype=self._dtype,
+                device=self._device,
+            )
         derivative: Tensor
         shapes: Tuple[Shape, ...]
         indeps: Tuple[Indep, ...]
         vperm: VPerm
-        if None not in ED_data:
-            (derivative, shapes, indeps, vperm) = _extract_EDData(ED_data)
-            if not keep_batch:
-                (derivative, shapes, indeps, vperm) = _regularize_derivative(
-                    key=key,
-                    data=(derivative, shapes, indeps, vperm),
-                    keep_batch=keep_batch,
-                    keep_vperm=keep_vperm,
-                )
-            ED_data = (derivative, shapes, indeps, vperm)
-            explicit_shapes: Tuple[Shape, ...]
-            explicit_indeps: Tuple[Indep, ...]
-            explicit_shapes = tuple(shapes[tuple(set(key)).index(v)] for v in key)
-            explicit_indeps = tuple(indeps[tuple(set(key)).index(v)] for v in key)
-            explicit_ED_data = (derivative, explicit_shapes, explicit_indeps, vperm)
-        else:
-            assert all(d is None for d in ED_data)
-            (derivative, shapes, indeps, vperm) = _reconstruct_null_derivative(
-                registry=self._target_gradients,
+        (derivative, shapes, indeps, vperm) = _extract_EDData(ED_data)
+        # shapes and indeps are sorted as the variables of the depermuted key
+        unique_key: Tuple[Node, ...] = _unique_depermuted_key(key, vperm)[0]
+        if not keep_batch:
+            (derivative, shapes, indeps, vperm) = _regularize_derivative(
                 key=key,
-                dtype=self._dtype,
-                device=self._device,
+                data=(derivative, shapes, indeps, vperm),
+                keep_batch=keep_batch,
+                keep_vperm=keep_vperm,
             )
-            if not keep_batch:
-                (derivative, shapes, indeps, vperm) = _regularize_derivative(
-                    key=key,
-                    data=(derivative, shapes, indeps, vperm),
-                    keep_batch=keep_batch,
-                    keep_vperm=keep_vperm,
-                )
-            assert vperm == tuple(range(len(vperm)))
-            explicit_ED_data = (derivative, shapes, indeps, vperm)
-        return explicit_ED_data
+        explicit_shapes: Tuple[Shape, ...]
+        explicit_indeps: Tuple[Indep, ...]
+        explicit_shapes = tuple(shapes[unique_key.index(v)] for v in key)
+        explicit_indeps = tuple(indeps[unique_key.index(v)] for v in key)
+        return (derivative, explicit_shapes, explicit_indeps, vperm)
 
     def _save_gradients(
         self,
@@ -848,6 +935,7 @@ class GradOperator:
                     ED_data: EDData = _reconstruct_null_derivative(
                         registry=registry,
                         key=key,
+                        primal_size=self._primal_size,
                         dtype=self._dtype,
                         device=self._device,
                     )
@@ -1019,7 +1107,7 @@ class GradOperator:
         expected_shapes: dict[Node, Union[None, Shape]] = dict()
         expected_indeps: dict[Tuple[Node, Node], Union[None, Indep]] = dict()
         for fn, (fn_evs, fn_ivs) in fns.items():
-            for i, ev in enumerate(fn_evs):
+            for ev in fn_evs:
                 assert ev not in expected_shapes
                 tensor_null: bool = external_tensors[ev] is None
                 if not tensor_null:
@@ -1032,7 +1120,7 @@ class GradOperator:
                         if iv is not None:
                             projection: Tuple[Shape, Indep]
                             projection = fn.check_shape(
-                                out_id=i,
+                                out_id=_populated(ev.index),
                                 inp_id=j,
                                 shape=shape,
                                 indep=indep,
@@ -1179,6 +1267,7 @@ class GradOperator:
         XI: dict[Tuple[int, int], Union[None, Indep]] = dict()
         IF: dict[int, bool] = dict()
         IS: dict[int, bool] = dict()
+        SH: dict[int, Union[None, Shape]] = dict()  # internal shapes
 
         for evs, diff in external_derivatives.items():
             num_evs: Tuple[int, ...] = mappers[0].array_to_int(objects=evs)
@@ -1202,6 +1291,7 @@ class GradOperator:
         for iv in V.all_ivs:
             num_iv: int = mappers[1].obj_to_int(obj=iv)
             IF[num_iv] = internal_flexibilities[iv]
+            SH[num_iv] = _node_shape(node=iv)
             IS[num_iv] = internal_schwarz[iv]
 
         # initialize composition loader
@@ -1219,6 +1309,7 @@ class GradOperator:
             expected_indeps=XI,
             internal_derivatives=ID,
             internal_flexibilities=IF,
+            internal_shapes=SH,
             einstein_notations=NT,
             dtype=self._dtype,
             device=self._device,
@@ -1335,12 +1426,6 @@ class GradOperator:
             num_iv: int = mappers[1].obj_to_int(obj=iv)
             IS[num_iv] = internal_schwarz[iv]
 
-        def _spot_active_variables(
-            sequence: Sequence[Any],
-            variables: Sequence[Any],
-        ) -> Tuple[bool, ...]:
-            return tuple(item in variables for item in sequence)
-
         def _index(
             sequence: Sequence[Union[None, int]], value: int
         ) -> Union[None, int]:
@@ -1350,124 +1435,257 @@ class GradOperator:
             return index
 
         ### Compute Required derivatives
+        external_keys: list[Tuple[Tuple[Node, ...], Tuple[int, ...]]] = [
+            (evs, mappers[0].array_to_int(objects=evs)) for evs in external_derivatives
+        ]
         composed_derivatives: dict[Tuple[Node, ...], EDData] = dict()
         for cmp_key, compute in required_differentiations.items():
             num_cmp: Tuple[int, ...] = mappers[1].array_to_int(objects=cmp_key)
-            cmp_spots: Tuple[bool, ...] = _spot_active_variables(num_cmp, TT)
+            composed_data: EDData = (None, None, None, None)
             if compute:
-                # build input key
                 assert all(TT.count(iv) <= 1 for iv in num_cmp)
-                inp_id: Tuple[Union[None, int], ...]
-                inp_id = tuple(_index(TT, iv) for iv in num_cmp)
-                # filter external keys
-                # 1. they must share size with composed key
-                # 2. all external partialities
-                #     if corresponding composed partiality is among targets:
-                #         must be among sources
-                #     else:
-                #         mustnt be among sources
-                # Note. Second requirement assumes that opetors handled with direct
-                #       backward direct operators only have (<=)1st order derivatives.
-                filtered_ED: dict[Tuple[int, ...], Union[None, Tensor]] = dict()
-                for num_evs, v in ED.items():
-                    if len(num_evs) == len(num_cmp):  # avoid unnecesary iterations
-                        ext_spots: Tuple[bool, ...]
-                        ext_spots = _spot_active_variables(num_evs, SS)
-                        if len(num_evs) == len(num_cmp) and cmp_spots == ext_spots:
-                            filtered_ED[num_evs] = v
-                # ...
-                for num_evs, external_derivative in filtered_ED.items():
-                    # set default composed derivative to None (full zero)
-                    composed_derivative: Union[None, Tensor] = None
-                    composed_shapes: Union[None, Tuple[Shape, ...]] = None
-                    composed_indeps: Union[None, Tuple[Indep, ...]] = None
-                    composed_vperm: Union[None, VPerm] = EP[num_evs]
-                    # ---
-                    if external_derivative is not None:
-                        # obtain reversed vperm
-                        depermutation: Tuple[int, ...]
-                        permutation: Union[None, Tuple[int, ...]] = EP[num_evs]
-                        assert permutation is not None
-                        depermutation = reverse_permutation(permutation=permutation)
-                        # build output key
-                        assert all(SS.count(ev) <= 1 for ev in num_evs)
-                        out_id: Tuple[Union[None, int], ...]
-                        out_id = tuple(_index(SS, ev) for ev in num_evs)
-                        # retrieve [current & expected] [shapes & indeps] of the
-                        #     external derivative
-                        explicit_external_shapes: list[Shape] = list()
-                        explicit_external_indeps: list[Indep] = list()
-                        explicit_expected_shapes: list[Shape] = list()
-                        explicit_expected_indeps: list[Indep] = list()
-                        assert len(num_evs) == len(num_cmp)
-                        pairs: list[Tuple[int, int]]
-                        pairs = list(zip(num_evs, num_cmp))
-                        pairs = [pairs[d] for d in depermutation]
-                        for ev, iv in pairs:
-                            explicit_external_shapes.append(_populated(ES[ev]))
-                            explicit_external_indeps.append(_populated(EI[ev]))
-                            explicit_expected_shapes.append(_populated(XS[ev]))
-                            expected_indep: Union[None, Indep] = XI[(ev, iv)]
-                            assert expected_indep is not None
-                            explicit_expected_indeps.append(expected_indep)
-                        # align external derivative
-                        int_variables: Tuple[int, ...] = tuple(range(len(cmp_key)))
-                        aligned_external_derivative: Tensor = align_derivative(
-                            derivative=external_derivative,
-                            variables=int_variables,
-                            variable_perm=tuple(range(len(int_variables))),
-                            shapes=tuple(explicit_external_shapes),
-                            indeps=tuple(explicit_external_indeps),
-                            expected_shapes=tuple(explicit_expected_shapes),
-                            expected_indeps=tuple(explicit_expected_indeps),
-                            keepdim=True,
-                        )
-                        # transform external derivative into composed derivative
-                        explicit_internal_shapes: Union[None, Tuple[Shape, ...]] = None
-                        explicit_internal_indeps: Union[None, Tuple[Indep, ...]] = None
-                        assert isinstance(fn, DirectFunction)
-                        (
-                            composed_derivative,
-                            explicit_internal_shapes,
-                            explicit_internal_indeps,
-                        ) = fn.transform(
+                for evs, num_evs in external_keys:
+                    external_derivative: Union[None, Tensor] = ED[num_evs]
+                    if len(evs) != len(cmp_key) or external_derivative is None:
+                        continue
+                    # each composed partiality comes either from a source of the
+                    #   function or from the same (non involved) variable
+                    transformed: Tuple[bool, ...] = tuple(ev in SS for ev in num_evs)
+                    compatible: bool = all(
+                        (iv in targets) if through_fn else (ev is iv)
+                        for ev, iv, through_fn in zip(evs, cmp_key, transformed)
+                    )
+                    if not compatible:
+                        continue
+                    # obtain reversed vperm
+                    permutation: Union[None, Tuple[int, ...]] = EP[num_evs]
+                    assert permutation is not None
+                    depermutation: Tuple[int, ...]
+                    depermutation = reverse_permutation(permutation=permutation)
+                    # build input & output keys
+                    assert all(SS.count(ev) <= 1 for ev in num_evs)
+                    inp_id: Tuple[Union[None, int], ...] = tuple(
+                        _index(TT, iv) if through_fn else None
+                        for iv, through_fn in zip(num_cmp, transformed)
+                    )
+                    out_id: Tuple[Union[None, int], ...]
+                    out_id = tuple(_index(SS, ev) for ev in num_evs)
+                    # retrieve [current & expected] [shapes & indeps] of the
+                    #     external derivative
+                    explicit_external_shapes: list[Shape] = list()
+                    explicit_external_indeps: list[Indep] = list()
+                    explicit_expected_shapes: list[Shape] = list()
+                    explicit_expected_indeps: list[Indep] = list()
+                    pairs: list[Tuple[int, int]] = list(zip(num_evs, num_cmp))
+                    pairs = [pairs[d] for d in depermutation]
+                    for ev, iv in pairs:
+                        explicit_external_shapes.append(_populated(ES[ev]))
+                        explicit_external_indeps.append(_populated(EI[ev]))
+                        explicit_expected_shapes.append(_populated(XS[ev]))
+                        expected_indep: Union[None, Indep] = XI[(ev, iv)]
+                        assert expected_indep is not None
+                        explicit_expected_indeps.append(expected_indep)
+                    # align external derivative
+                    int_variables: Tuple[int, ...] = tuple(range(len(cmp_key)))
+                    aligned_external_derivative: Tensor = align_derivative(
+                        derivative=external_derivative,
+                        variables=int_variables,
+                        variable_perm=int_variables,
+                        shapes=tuple(explicit_external_shapes),
+                        indeps=tuple(explicit_external_indeps),
+                        expected_shapes=tuple(explicit_expected_shapes),
+                        expected_indeps=tuple(explicit_expected_indeps),
+                        keepdim=True,
+                    )
+                    # transform external derivative into composed derivative
+                    composed_derivative: Union[None, Tensor]
+                    explicit_shapes: Union[None, Tuple[Shape, ...]]
+                    explicit_indeps: Union[None, Tuple[Indep, ...]]
+                    assert isinstance(fn, DirectFunction)
+                    composed_derivative, explicit_shapes, explicit_indeps = (
+                        fn.transform(
                             derivative=aligned_external_derivative,
                             shapes=tuple(explicit_expected_shapes),
                             indeps=tuple(explicit_expected_indeps),
                             out_id=tuple(out_id[d] for d in depermutation),
                             inp_id=tuple(inp_id[d] for d in depermutation),
                         )
-                        # restructure shapes and indeps to implicit format
-                        if composed_derivative is None:
-                            continue
-                        depermuted_num_cmp: Tuple[int, ...]
-                        depermuted_num_cmp = tuple(num_cmp[d] for d in depermutation)
-                        unique_num_cmp: Tuple[int, ...]
-                        unique_num_cmp = tuple(dict.fromkeys(depermuted_num_cmp))
-                        aux_shapes: list[Shape] = list()
-                        aux_indeps: list[Indep] = list()
-                        for iv in unique_num_cmp:
-                            assert explicit_internal_shapes is not None
-                            assert explicit_internal_indeps is not None
-                            cv: int = depermuted_num_cmp.index(iv)
-                            aux_shapes.append(explicit_internal_shapes[cv])
-                            aux_indeps.append(explicit_internal_indeps[cv])
-                        composed_shapes = tuple(aux_shapes)
-                        composed_indeps = tuple(aux_indeps)
-                    # save composed derivative data
-                    present: bool = cmp_key in composed_derivatives
-                    assert not present or None in composed_derivatives[cmp_key]
-                    CD_data: EDData = (
-                        composed_derivative,
-                        composed_shapes,
-                        composed_indeps,
-                        composed_vperm,
                     )
-                    composed_derivatives[cmp_key] = CD_data
-            else:
-                composed_derivatives[cmp_key] = (None, None, None, None)
+                    if composed_derivative is None:
+                        continue
+                    assert explicit_shapes is not None
+                    assert explicit_indeps is not None
+                    new_data: EDData = self._restructure_derivative(
+                        key=cmp_key,
+                        derivative=composed_derivative,
+                        shapes=explicit_shapes,
+                        indeps=explicit_indeps,
+                        vperm=permutation,
+                    )
+                    # accumulate composed derivative data
+                    if None not in composed_data:
+                        new_data = self._accumulate_derivatives(
+                            key=cmp_key,
+                            data_0=_extract_EDData(composed_data),
+                            data_1=_extract_EDData(new_data),
+                        )
+                    composed_data = new_data
+            composed_derivatives[cmp_key] = composed_data
 
         return composed_derivatives
+
+    def _restructure_derivative(
+        self,
+        key: Tuple[Node, ...],
+        derivative: Tensor,
+        shapes: Tuple[Shape, ...],
+        indeps: Tuple[Indep, ...],
+        vperm: VPerm,
+    ) -> EDData:
+        """
+        Adapt derivative data that specifies shapes and indeps for each partiality to the
+        implicit format, where they are specified for each distinct variable.
+        """
+        unique_key: Tuple[Node, ...]
+        variables: Tuple[int, ...]
+        unique_key, variables = _unique_depermuted_key(key, vperm)
+        # undo broadcasting (partialities of a variable must have the same shape)
+        positions: Tuple[int, ...] = tuple(range(len(key)))
+        (derivative, shapes, indeps) = reduce_derivative(
+            derivative=derivative,
+            variables=positions,
+            shapes=shapes,
+            indeps=indeps,
+            expected_shapes=tuple(_node_shape(node=unique_key[v]) for v in variables),
+        )
+        # partialities of a variable must have the same independent dimensions
+        unique_shapes: list[Shape] = list()
+        unique_indeps: list[Indep] = list()
+        for i in range(len(unique_key)):
+            peers: list[int] = [d for d in positions if variables[d] == i]
+            assert len(set(shapes[d] for d in peers)) == 1
+            unique_shapes.append(shapes[peers[0]])
+            unique_indeps.append(
+                unify_indeps(
+                    indeps=[indeps[d] for d in peers],
+                    shapes_ndims=[len(shapes[d]) for d in peers],
+                    inclusive=False,
+                )
+            )
+        expected_indeps: Tuple[Indep, ...] = tuple(unique_indeps[v] for v in variables)
+        if indeps != expected_indeps:
+            derivative = align_derivative(
+                derivative=derivative,
+                variables=positions,
+                variable_perm=positions,
+                shapes=shapes,
+                indeps=indeps,
+                expected_shapes=shapes,
+                expected_indeps=expected_indeps,
+                keepdim=True,
+            )
+        return (derivative, tuple(unique_shapes), tuple(unique_indeps), vperm)
+
+    def _accumulate_derivatives(
+        self,
+        key: Tuple[Node, ...],
+        data_0: PopulatedEDData,
+        data_1: PopulatedEDData,
+    ) -> PopulatedEDData:
+        """
+        Sum two derivatives of the same variables, that may differ in the permutation
+        of the variables and in the independent dimensions.
+        """
+        # use a common permutation of the variables
+        if data_0[3] != data_1[3]:
+            data_0 = _depermute_derivative(key=key, data=data_0)
+            data_1 = _depermute_derivative(key=key, data=data_1)
+        vperm: VPerm = data_0[3]
+        # use common independent dimensions
+        indep_size: int = max(len(data_0[2][0]), len(data_1[2][0]))
+        data_0 = _extend_indeps(key=key, data=data_0, indep_size=indep_size)
+        data_1 = _extend_indeps(key=key, data=data_1, indep_size=indep_size)
+        assert data_0[1] == data_1[1]
+        unified_indeps: Tuple[Indep, ...] = tuple(
+            unify_indeps(
+                indeps=indep_pair,
+                shapes_ndims=(len(shape), len(shape)),
+                inclusive=False,
+            )
+            for shape, indep_pair in zip(data_0[1], zip(data_0[2], data_1[2]))
+        )
+        data_0 = _exclude_indeps(key=key, data=data_0, expected_indeps=unified_indeps)
+        data_1 = _exclude_indeps(key=key, data=data_1, expected_indeps=unified_indeps)
+
+        return (data_0[0] + data_1[0], data_0[1], unified_indeps, vperm)
+
+    def _harmonize_grid(self) -> None:
+        """
+        Make all the derivatives stored in the grid share, for each variable, the same
+        independent dimensions. These can differ if the derivatives were composed in
+        separated steps (e.g. when just some of them were extended).
+        """
+        populated: dict[Tuple[Node, ...], PopulatedEDData] = dict()
+        for key in self._grid.keys:
+            data: EDData = self._grid[key]
+            if len(key) == 1 and None in data:
+                # first derivatives are the reference for the shapes of the variables
+                shape: Shape = _populated(_node_shape(node=key[0]))
+                derivative: Tensor = torch.zeros(
+                    size=(self._primal_size, *shape),
+                    dtype=self._dtype,
+                    device=self._device,
+                )
+                data = (derivative, (shape,), (tuple(),), (0,))
+            if None not in data:
+                populated[key] = _extract_EDData(data)
+        indep_size: int = max([len(data[2][0]) for data in populated.values()] + [0])
+        # gather the independent dimensions of each variable
+        collected_indeps: dict[Node, set[Indep]] = dict()
+        for key, data in populated.items():
+            data = _extend_indeps(key=key, data=data, indep_size=indep_size)
+            populated[key] = data
+            for v, indep in zip(_unique_depermuted_key(key, data[3])[0], data[2]):
+                collected_indeps.setdefault(v, set()).add(indep)
+        # keep those that are common to all its derivatives
+        common_indeps: dict[Node, Indep] = dict()
+        for v, indeps in collected_indeps.items():
+            common_indeps[v] = tuple(
+                row[0] if len(set(row)) == 1 else None for row in zip(*indeps)
+            )
+        for key, data in populated.items():
+            unique_key: Tuple[Node, ...] = _unique_depermuted_key(key, data[3])[0]
+            self._grid[key] = _exclude_indeps(
+                key=key,
+                data=data,
+                expected_indeps=tuple(common_indeps[v] for v in unique_key),
+            )
+        return None
+
+    def _reduce_derivatives(
+        self,
+        derivatives: dict[Tuple[Node, ...], EDData],
+    ) -> dict[Tuple[Node, ...], EDData]:
+        """
+        Undo the broadcasting of the variables, using the real shape of their tensors.
+        """
+        reduced_derivatives: dict[Tuple[Node, ...], EDData] = dict()
+        for key, data in derivatives.items():
+            if None not in data:
+                (derivative, shapes, indeps, vperm) = _extract_EDData(data)
+                unique_key: Tuple[Node, ...]
+                variables: Tuple[int, ...]
+                unique_key, variables = _unique_depermuted_key(key, vperm)
+                (derivative, shapes, indeps) = reduce_derivative(
+                    derivative=derivative,
+                    variables=variables,
+                    shapes=shapes,
+                    indeps=indeps,
+                    expected_shapes=tuple(_node_shape(node=v) for v in unique_key),
+                )
+                data = (derivative, shapes, indeps, vperm)
+            reduced_derivatives[key] = data
+        return reduced_derivatives
 
     def _update_grid(
         self,
@@ -1479,6 +1697,10 @@ class GradOperator:
         composed_derivatives: dict[Tuple[Node, ...], EDData],
     ) -> None:
 
+        # sum the dimensions acquired by the variables due to broadcasting
+        composed_derivatives = self._reduce_derivatives(
+            derivatives=composed_derivatives,
+        )
         # remove external variable diffs from derivative_grid
         for o in range(1, 1 + self._order):
             non_terminal_evs: list[Node]
@@ -1498,128 +1720,11 @@ class GradOperator:
             null_stored: bool = None in acc_ED_data
             exists_null: bool = null_update or null_stored
             if self._grid.contains(key) and not exists_null:
-                # depermute varaibles and shapes of new ED_data
-                dep_key_new: Tuple[Node, ...]
-                dep_key_new = tuple(
-                    key[d] for d in reverse_permutation(_populated(new_ED_data[3]))
+                self._grid[key] = self._accumulate_derivatives(
+                    key=key,
+                    data_0=_extract_EDData(new_ED_data),
+                    data_1=_extract_EDData(acc_ED_data),
                 )
-                var_map_new: dict[Node, int]
-                var_map_new = {v: i for i, v in enumerate(dict.fromkeys(dep_key_new))}
-                dep_variables_new: Tuple[int, ...]
-                dep_variables_new = tuple(var_map_new[v] for v in dep_key_new)
-                depermuted_new_shapes: Tuple[Indep, ...]
-                depermuted_new_shapes, _ = depermute_metadata(
-                    variables=dep_variables_new,
-                    shapes=_populated(new_ED_data[1]),
-                    indeps=_populated(new_ED_data[2]),
-                    permutation=_populated(new_ED_data[3]),
-                )
-                # depermute varaibles and shapes of accumulated ED_data
-                dep_key_acc: Tuple[Node, ...]
-                dep_key_acc = tuple(
-                    key[d] for d in reverse_permutation(_populated(acc_ED_data[3]))
-                )
-                var_map_acc: dict[Node, int]
-                var_map_acc = {v: i for i, v in enumerate(dict.fromkeys(dep_key_acc))}
-                dep_variables_acc: Tuple[int, ...]
-                dep_variables_acc = tuple(var_map_acc[v] for v in dep_key_acc)
-                depermuted_acc_shapes: Tuple[Indep, ...]
-                depermuted_acc_shapes, _ = depermute_metadata(
-                    variables=dep_variables_acc,
-                    shapes=_populated(acc_ED_data[1]),
-                    indeps=_populated(acc_ED_data[2]),
-                    permutation=_populated(acc_ED_data[3]),
-                )
-                assert depermuted_new_shapes == depermuted_acc_shapes  # Note. ->
-                # -> consider doing best effort unification instead
-                new_derivative: Tensor = _populated(new_ED_data[0])
-                acc_derivative: Tensor = _populated(acc_ED_data[0])
-                unified_indeps: Tuple[Indep, ...] = _populated(new_ED_data[2])
-                if new_ED_data[2] != acc_ED_data[2]:
-                    # unify depermuted indeps
-                    zip_shapes: zip = zip(
-                        _populated(new_ED_data[1]), _populated(acc_ED_data[1])
-                    )
-                    zip_indeps: zip = zip(
-                        _populated(new_ED_data[2]), _populated(acc_ED_data[2])
-                    )
-                    unified_indeps = tuple(
-                        unify_indeps(
-                            indeps=indep_pair,
-                            shapes_ndims=[len(shape) for shape in shape_pair],
-                            inclusive=False,
-                        )
-                        for shape_pair, indep_pair in zip(zip_shapes, zip_indeps)
-                    )
-                    # fix derivatives to match in indeps and vperm
-                    var_map: dict[Node, int]
-                    var_map = {v: i for i, v in enumerate(dict.fromkeys(key))}
-                    variables: Tuple[int, ...] = tuple(var_map[v] for v in key)
-                    # align new derivative
-                    align_new: bool = False
-                    align_new |= new_ED_data[2] != unified_indeps
-                    align_new |= new_ED_data[3] != acc_ED_data[3]
-                    if align_new:
-                        variables_new: Tuple[int, ...] = dep_variables_new
-                        shapes_new: Tuple[Shape, ...] = _populated(new_ED_data[1])
-                        indeps_new: Tuple[Indep, ...] = _populated(new_ED_data[2])
-                        expected_shapes_new: Tuple[Shape, ...]
-                        expected_shapes_new = _populated(new_ED_data[1])
-                        unified_indeps_new: Tuple[Indep, ...] = unified_indeps
-                        permutation_new: VPerm = tuple(
-                            range(len(_populated(new_ED_data[3])))
-                        )
-                        if new_ED_data[3] != acc_ED_data[3]:
-                            permutation_new = _populated(new_ED_data[3])
-                        new_derivative = align_derivative(
-                            derivative=new_derivative,
-                            variables=variables_new,
-                            variable_perm=permutation_new,
-                            shapes=shapes_new,
-                            indeps=indeps_new,
-                            expected_shapes=expected_shapes_new,
-                            expected_indeps=unified_indeps_new,
-                            keepdim=True,
-                        )
-                    # align accumulated derivative
-                    align_acc: bool = False
-                    align_acc |= acc_ED_data[2] != unified_indeps
-                    align_acc |= new_ED_data[3] != acc_ED_data[3]
-                    if align_acc:
-                        variables_acc: Tuple[int, ...] = dep_variables_acc
-                        shapes_acc: Tuple[Shape, ...] = _populated(acc_ED_data[1])
-                        indeps_acc: Tuple[Indep, ...] = _populated(acc_ED_data[2])
-                        expected_shapes_acc: Tuple[Shape, ...]
-                        expected_shapes_acc = _populated(acc_ED_data[1])
-                        unified_indeps_acc: Tuple[Indep, ...] = unified_indeps
-                        permutation_acc: VPerm = tuple(
-                            range(len(_populated(acc_ED_data[3])))
-                        )
-                        if new_ED_data[3] != acc_ED_data[3]:
-                            permutation_acc = _populated(acc_ED_data[3])
-                        acc_derivative = align_derivative(
-                            derivative=acc_derivative,
-                            variables=variables_acc,
-                            variable_perm=permutation_acc,
-                            shapes=shapes_acc,
-                            indeps=indeps_acc,
-                            expected_shapes=expected_shapes_acc,
-                            expected_indeps=unified_indeps_acc,
-                            keepdim=True,
-                        )
-                updated_ED_data: EDData = (None, None, None, None)
-                if None not in (new_derivative, acc_derivative):
-                    derivative_sum: Tensor = new_derivative + acc_derivative
-                    updated_ED_data = (
-                        derivative_sum,
-                        new_ED_data[1],
-                        unified_indeps,
-                        tuple(range(len(_populated(new_ED_data[3])))),
-                    )
-                if acc_derivative is None and new_derivative is not None:
-                    updated_ED_data = new_ED_data
-                self._grid[key] = updated_ED_data
-
             elif self._grid.contains(key) and null_update and not null_stored:
                 assert None not in acc_ED_data
                 self._grid[key] = acc_ED_data
@@ -1642,6 +1747,9 @@ class GradOperator:
     ) -> None:
 
         assert self._initialized
+
+        # make stored derivatives share their independent dimensions
+        self._harmonize_grid()
 
         ### Gather (external & internal) variables
         # instantiate interface to manage variables
@@ -1739,6 +1847,9 @@ class GradOperator:
     ) -> None:
 
         assert self._initialized
+
+        # make stored derivatives share their independent dimensions
+        self._harmonize_grid()
 
         ### Gather (external & internal) variables
         fns: dict[

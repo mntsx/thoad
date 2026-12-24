@@ -1,6 +1,6 @@
 # Standard Library Dependencies
 import random
-from typing import Tuple, Union, Type
+from typing import Any, Tuple, Union, Type
 
 # PyTorch dependencies
 import torch
@@ -8,6 +8,7 @@ import torch
 # Internal dependencies
 from thoad.differentiation.internals.base import ExtendedAutogradFunction
 from thoad.differentiation.initialization.assignment import FunctionTranscoder
+from thoad.differentiation.internals.indexation.clone import CloneXBackward0
 from thoad.typing import AutogradFunction
 
 
@@ -51,6 +52,19 @@ class Node:
         self._link = edge
         self._leaf_shape = shape
         return None
+
+    @property
+    def shape(self) -> Union[None, Tuple[int, ...]]:
+        """
+        Shape of the tensor represented by the node (None if it is not available)
+        """
+        shape: Union[None, Tuple[int, ...]] = self._leaf_shape
+        if self._multiedge is not None:
+            metadata: Tuple[Any, ...]
+            metadata = getattr(self._multiedge.gfn, "_input_metadata", tuple())
+            if self._index in range(len(metadata)):
+                shape = tuple(int(size) for size in metadata[self._index].shape)
+        return shape
 
     @property
     def childs(self) -> set["Node"]:
@@ -173,3 +187,40 @@ class MultiEdge:
     def filtered_targets(self) -> Tuple["Node", ...]:
         assert self._targets is not None
         return tuple(N for N in self._targets if N is not None)
+
+
+class LinkNode(Node):
+    """
+    Node that stands for one of the positions of a tensor that an operator receives
+    more than once (e.g. each of the operands in x * x).
+    """
+
+    def __init__(self, node: Node) -> None:
+        super().__init__()
+        self._source: Node = node
+        return None
+
+    @property
+    def shape(self) -> Union[None, Tuple[int, ...]]:
+        return self._source.shape
+
+
+class LinkMultiEdge(MultiEdge):
+    """
+    Identity that connects a LinkNode to the node of the repeated tensor.
+    """
+
+    def transcode(
+        self,
+        transcoder: FunctionTranscoder,
+        order: int,
+        dtype: torch.dtype,
+        device: torch.device,
+    ) -> None:
+        self._xfn = CloneXBackward0(
+            grad_fn=self._gfn,
+            order=order,
+            dtype=dtype,
+            device=device,
+        )
+        return None

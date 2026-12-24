@@ -47,9 +47,9 @@ def unbroadcast_IDData(
     # determine wich indices require to be reduced / eliminated
     elimination_indices: set[int] = set()
     reduction_indices: dict[int, int] = dict()
+    new_idx: int = max((*einstein_notation[0][0], *einstein_notation[0][1])) + 1
     for i, repeats in enumerate(tensors_repeats):
         assert len(new_composed_indices[i]) == len(repeats)
-        new_idx: int = max(*einstein_notation[0][0], *einstein_notation[0][1]) + 1
         for d, rep in enumerate(repeats):
             if rep is not None and rep != 1:
                 idx: int = new_composed_indices[i][d]
@@ -58,7 +58,8 @@ def unbroadcast_IDData(
                     new_internal_indices.append(new_idx)
                     new_idx += 1
                 new_composed_indices[i][d] = reduction_indices[idx]
-        for d, rep in enumerate(repeats):  # important to keep 2 separated loops
+        # important to keep 2 separated loops (and to pop from the right)
+        for d, rep in reversed(tuple(enumerate(repeats))):
             if rep is None:
                 elimination_indices.add(new_composed_indices[i].pop(d))
     remaining_indices: set[int]

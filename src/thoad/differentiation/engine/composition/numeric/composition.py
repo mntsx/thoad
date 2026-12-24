@@ -12,6 +12,8 @@ from torch import Tensor
 # Internal dependencies
 import thoad.config as config
 from thoad.differentiation.engine.broadcasting.alignment import (
+    reduce_derivative,
+    reducible_dimensions,
     semialign_derivative,
     unify_indeps,
 )
@@ -104,35 +106,64 @@ class AlignmentCache:
         return ED_data
 
 
-class Harmonizer:
+def track_indeps(
+    expected_indep: Indep,
+    notation: Notation,
+    partiality: int,
+) -> Indep:
+    """
+    Express the independent dimensions of an external variable as dimensions of one of
+    the internal variables (None if they are not present in it).
+    """
+    external_indices: Sequence[int] = notation[0][0]
+    composed_indices: Tuple[int, ...] = tuple(notation[1][partiality])
+    tracked_indep: list[Union[None, int]] = [None for _ in expected_indep]
+    for i, d in enumerate(expected_indep):
+        if d is not None and external_indices[d] in composed_indices:
+            tracked_indep[i] = composed_indices.index(external_indices[d])
+    return tuple(tracked_indep)
 
-    def __init__(self) -> None:
-        self._computed: bool = False
-        self._internal_variables: set[int] = set()
-        self._iv_shapes_map: dict[int, list[Shape]] = collections.defaultdict(list)
+
+class Harmonizer:
+    """
+    Determines which independent dimensions are shared by all the contractions that lead
+    to the same internal variables. As each of them can reach the variable through a
+    different operator, dimensions are compared from the internal variable perspective.
+    """
+
+    def __init__(self, internal_shapes: dict[int, Union[None, Shape]]) -> None:
+        self._internal_shapes: dict[int, Union[None, Shape]] = internal_shapes
+        self._iv_ndims_map: dict[int, list[int]] = collections.defaultdict(list)
         self._iv_indeps_map: dict[int, list[Indep]] = collections.defaultdict(list)
         return None
 
-    def update(
-        self,
-        flat_var_transitions: Tuple[Tuple[int, int], ...],
-        variable_shape_map: dict[int, Shape],
-        variable_indep_map: dict[Tuple[int, int], Indep],
-    ) -> None:
-        self._computed = False
-        for _, iv in flat_var_transitions:
-            self._internal_variables.add(iv)
-        for (ev, iv), indep in variable_indep_map.items():
-            self._iv_shapes_map[iv].append(variable_shape_map[ev])
-            self._iv_indeps_map[iv].append(indep)
+    def reduced_dims(self, iv: int, composed_shape: Shape) -> Tuple[int, ...]:
+        """
+        Dimensions that the composed derivative will lose when undoing broadcasting
+        """
+        internal_shape: Union[None, Shape] = self._internal_shapes.get(iv, None)
+        dims: Union[None, Tuple[int, ...]] = None
+        if internal_shape is not None:
+            dims = reducible_dimensions(
+                shape=composed_shape, expected_shape=internal_shape
+            )
+        return tuple() if dims is None else dims
+
+    def update(self, iv: int, tracked_indep: Indep, composed_shape: Shape) -> None:
+        reduced_dims: Tuple[int, ...]
+        reduced_dims = self.reduced_dims(iv=iv, composed_shape=composed_shape)
+        self._iv_ndims_map[iv].append(len(composed_shape))
+        self._iv_indeps_map[iv].append(
+            tuple(None if d in reduced_dims else d for d in tracked_indep)
+        )
         return None
 
     def obtain_harmonized_indeps(self) -> dict[int, Indep]:
         iv_Hindep_map: dict[int, Indep] = dict()
-        for iv in dict.fromkeys(self._internal_variables):
+        for iv in self._iv_indeps_map:
             iv_Hindep_map[iv] = unify_indeps(
                 indeps=self._iv_indeps_map[iv],
-                shapes_ndims=tuple(len(shape) for shape in self._iv_shapes_map[iv]),
+                shapes_ndims=self._iv_ndims_map[iv],
                 inclusive=False,
             )
         return iv_Hindep_map
@@ -147,6 +178,7 @@ class Variation:
         aligned_external_derivative: Tensor,
         aligned_external_shapes: Sequence[Shape],
         aligned_external_indeps: Sequence[Indep],
+        expected_indeps: Sequence[Sequence[Indep]],
         internal_derivatives: Sequence[Tensor],
         einstein_notations: Sequence[Notation],
     ) -> None:
@@ -157,22 +189,84 @@ class Variation:
         self._aligned_external_derivative: Tensor = aligned_external_derivative
         self._aligned_external_shapes: Sequence[Shape] = aligned_external_shapes
         self._aligned_external_indeps: Sequence[Indep] = aligned_external_indeps
+        self._expected_indeps: Sequence[Sequence[Indep]] = expected_indeps
         self._internal_derivatives: Sequence[Tensor] = internal_derivatives
         self._einstein_notations: Sequence[Notation] = einstein_notations
 
         return None
 
+    def _composed_shape(self, position: int, partiality: int) -> Shape:
+        """
+        Shape that the contraction assigns to one of the internal variables
+        """
+        notation: Notation = self._einstein_notations[position]
+        sizes: dict[int, int] = dict()
+        for idx, size in (
+            *zip(notation[0][0], self._aligned_external_shapes[position]),
+            *zip(notation[0][1], notation[2][0]),
+        ):
+            sizes[idx] = max(size, sizes.get(idx, 1))
+        return tuple(sizes[idx] for idx in notation[1][partiality])
+
+    def update_harmonizer(self, harmonizer: Harmonizer) -> None:
+        for i, sub_transitions in enumerate(self._variable_transitions):
+            for j, (_, iv) in enumerate(sub_transitions):
+                harmonizer.update(
+                    iv=iv,
+                    tracked_indep=track_indeps(
+                        expected_indep=self._expected_indeps[i][j],
+                        notation=self._einstein_notations[i],
+                        partiality=j,
+                    ),
+                    composed_shape=self._composed_shape(position=i, partiality=j),
+                )
+        return None
+
+    def _harmonize_indeps(
+        self, harmonizer: Harmonizer, harmonized_indeps: dict[int, Indep]
+    ) -> Tuple[Tuple[Indep, ...], ...]:
+        """
+        Exclude the independent dimensions that are not shared with other variations
+        """
+        expected_indeps: list[Tuple[Indep, ...]] = list()
+        for i, sub_transitions in enumerate(self._variable_transitions):
+            sub_indeps: list[Indep] = list()
+            for j, (_, iv) in enumerate(sub_transitions):
+                expected_indep: Indep = self._expected_indeps[i][j]
+                tracked_indep: Indep = track_indeps(
+                    expected_indep=expected_indep,
+                    notation=self._einstein_notations[i],
+                    partiality=j,
+                )
+                # dimensions to be reduced can be preserved until then
+                reduced_dims: Tuple[int, ...] = harmonizer.reduced_dims(
+                    iv=iv,
+                    composed_shape=self._composed_shape(position=i, partiality=j),
+                )
+                sub_indeps.append(
+                    tuple(
+                        d if t is not None and (h is not None or t in reduced_dims) else None
+                        for d, t, h in zip(
+                            expected_indep, tracked_indep, harmonized_indeps[iv]
+                        )
+                    )
+                )
+            expected_indeps.append(tuple(sub_indeps))
+        return tuple(expected_indeps)
+
     def contract(
         self,
+        harmonizer: Harmonizer,
         harmonized_indeps: dict[int, Indep],
+        internal_shapes: dict[int, Union[None, Shape]],
         effective_order: int,
         flexible_indeps: bool,
         dtype: torch.dtype,
         device: torch.device,
     ) -> Tuple[Tensor, Tuple[Shape, ...], Tuple[Indep, ...]]:
-        expected_indeps: Tuple[Tuple[Indep, ...], ...] = tuple(
-            tuple(harmonized_indeps[iv] for (_, iv) in sub_transitions)
-            for sub_transitions in self._variable_transitions
+        expected_indeps: Tuple[Tuple[Indep, ...], ...] = self._harmonize_indeps(
+            harmonizer=harmonizer,
+            harmonized_indeps=harmonized_indeps,
         )
         # contract derivatives
         contracted_tensor: Tensor
@@ -203,6 +297,20 @@ class Variation:
             indeps_squeezed=False,
         )
         assert contracted_tensor.shape == expected_view
+        # sum the dimensions acquired by the internal variables due to broadcasting
+        internal_variables: list[int] = [
+            iv for sub_transitions in self._variable_transitions for _, iv in sub_transitions
+        ]
+        (contracted_tensor, contracted_shapes, contracted_indeps) = reduce_derivative(
+            derivative=contracted_tensor,
+            variables=tuple(range(len(self._composed_permutation))),
+            shapes=contracted_shapes,
+            indeps=contracted_indeps,
+            expected_shapes=tuple(
+                internal_shapes.get(internal_variables[d], None)
+                for d in self._composed_permutation
+            ),
+        )
 
         return (contracted_tensor, contracted_shapes, contracted_indeps)
 
@@ -224,6 +332,7 @@ class VariationGroup:
         aligned_external_derivative: Tensor,
         aligned_external_shapes: Sequence[Shape],
         aligned_external_indeps: Sequence[Indep],
+        expected_indeps: Sequence[Sequence[Indep]],
         internal_derivatives: Sequence[Tensor],
         einstein_notations: Sequence[Notation],
     ) -> None:
@@ -233,15 +342,23 @@ class VariationGroup:
             aligned_external_derivative=aligned_external_derivative,
             aligned_external_shapes=aligned_external_shapes,
             aligned_external_indeps=aligned_external_indeps,
+            expected_indeps=expected_indeps,
             internal_derivatives=internal_derivatives,
             einstein_notations=einstein_notations,
         )
         self._variations.append(variation)
         return None
 
+    def update_harmonizer(self, harmonizer: Harmonizer) -> None:
+        for V in self._variations:
+            V.update_harmonizer(harmonizer=harmonizer)
+        return None
+
     def compose(
         self,
+        harmonizer: Harmonizer,
         harmonized_indeps: dict[int, Indep],
+        internal_shapes: dict[int, Union[None, Shape]],
         effective_order: int,
         flexible_indeps: bool,
         dtype: torch.dtype,
@@ -260,7 +377,9 @@ class VariationGroup:
             contracted_shapes: Tuple[Shape, ...]
             contracted_indeps: Tuple[Indep, ...]
             (contracted_tensor, contracted_shapes, contracted_indeps) = V.contract(
+                harmonizer=harmonizer,
                 harmonized_indeps=harmonized_indeps,
+                internal_shapes=internal_shapes,
                 effective_order=effective_order,
                 flexible_indeps=flexible_indeps,
                 dtype=dtype,
@@ -271,7 +390,7 @@ class VariationGroup:
                 variation_shapes = contracted_shapes
                 variation_indeps = contracted_indeps
             else:
-                variation_tensor += contracted_tensor
+                variation_tensor = variation_tensor + contracted_tensor
                 assert variation_shapes == contracted_shapes
                 assert variation_indeps == contracted_indeps
 
@@ -284,13 +403,15 @@ class ContractionGroup:
         self,
         effective_order: int,
         flexible_indeps: bool,
+        internal_shapes: dict[int, Union[None, Shape]],
         dtype: torch.dtype,
         device: torch.device,
     ) -> None:
         self._variation_groups: list[VariationGroup] = list()
         self._effective_order: int = effective_order
         self._flexible_indeps: bool = flexible_indeps
-        self._harmonizer: Harmonizer = Harmonizer()
+        self._internal_shapes: dict[int, Union[None, Shape]] = internal_shapes
+        self._harmonizer: Harmonizer = Harmonizer(internal_shapes=internal_shapes)
         self._dtype: torch.dtype = dtype
         self._device: torch.device = device
         return None
@@ -299,28 +420,10 @@ class ContractionGroup:
     def flexible_indeps(self) -> bool:
         return self._flexible_indeps
 
-    def update_harmonizer(
-        self,
-        transitions: Sequence[Sequence[Tuple[int, int]]],
-        shapes: Sequence[Shape],
-        expected_indeps: Sequence[Sequence[Indep]],
-    ) -> None:
-        evs: Tuple[int, ...] = tuple(Ts[0][0] for Ts in transitions)
-        v_shape_map: dict[int, Shape] = {ev: S for ev, S in zip(evs, shapes)}
-        flat_trans: Tuple[Tuple[int, int], ...]
-        flat_trans = tuple(T for Ts in transitions for T in Ts)
-        T_indep_map: dict[Tuple[int, int], Indep] = {
-            T: I for T, I in zip(flat_trans, (I for Is in expected_indeps for I in Is))
-        }
-        self._harmonizer.update(
-            flat_var_transitions=flat_trans,
-            variable_shape_map=v_shape_map,
-            variable_indep_map=T_indep_map,
-        )
-        return None
-
     def add_variation_group(self, variation_group: VariationGroup) -> None:
         self._variation_groups.append(variation_group)
+        # harmonize indeps transitioning to the same internal variable
+        variation_group.update_harmonizer(harmonizer=self._harmonizer)
         return None
 
     def compose(self) -> Tuple[
@@ -339,7 +442,9 @@ class ContractionGroup:
                 variation_shapes: Union[None, Tuple[Shape, ...]]
                 variation_indeps: Union[None, Tuple[Indep, ...]]
                 variation_tensor, variation_shapes, variation_indeps = VG.compose(
+                    harmonizer=self._harmonizer,
                     harmonized_indeps=iv_Hindep_map,
+                    internal_shapes=self._internal_shapes,
                     effective_order=self._effective_order,
                     flexible_indeps=self._flexible_indeps,
                     dtype=self._dtype,
@@ -350,7 +455,8 @@ class ContractionGroup:
                     composed_shapes = variation_shapes
                     composed_indeps = variation_indeps
                 else:
-                    composed_tensor += variation_tensor
+                    assert variation_tensor is not None
+                    composed_tensor = composed_tensor + variation_tensor
                     assert composed_shapes == variation_shapes
                     assert composed_indeps == variation_indeps
 
@@ -368,6 +474,7 @@ def compose_derivatives(
     expected_indeps: dict[Tuple[int, int], Union[None, Indep]],
     internal_derivatives: dict[InternalKey, Union[None, Tensor]],
     flexible_indeps: bool,
+    internal_shapes: dict[int, Union[None, Shape]],
     einstein_notations: dict[InternalKey, Union[None, Notation]],
     dtype: torch.dtype,
     device: torch.device,
@@ -405,6 +512,7 @@ def compose_derivatives(
     CG: ContractionGroup = ContractionGroup(
         effective_order=effective_order,
         flexible_indeps=flexible_indeps,
+        internal_shapes=internal_shapes,
         dtype=dtype,
         device=device,
     )
@@ -527,12 +635,6 @@ def compose_derivatives(
                         expected_shapes=tuple(variation_expected_shapes),
                     )
                 )
-                # harmonize indeps transitioning to the same internal variable
-                CG.update_harmonizer(
-                    transitions=var_transitions,
-                    shapes=aligned_shapes,
-                    expected_indeps=variation_expected_indeps,
-                )
                 # add variation to de variation group
                 VG.add_variation(
                     composed_permutation=fix_permutation,
@@ -540,6 +642,7 @@ def compose_derivatives(
                     aligned_external_derivative=aligned_derivative,
                     aligned_external_shapes=aligned_shapes,
                     aligned_external_indeps=aligned_indeps,
+                    expected_indeps=variation_expected_indeps,
                     internal_derivatives=internal_tensors,
                     einstein_notations=variation_notations,
                 )
@@ -643,6 +746,7 @@ class Loader:
         einstein_notations: dict[InternalKey, Union[None, Notation]],
         dtype: torch.dtype,
         device: torch.device,
+        internal_shapes: Union[None, dict[int, Union[None, Shape]]] = None,
     ) -> None:
 
         ### Predefined attributes
@@ -657,6 +761,8 @@ class Loader:
         self._internal_derivatives: dict[InternalKey, Union[None, Tensor]]
         self._internal_derivatives = internal_derivatives
         self._internal_flexibilities: dict[int, bool] = internal_flexibilities
+        self._internal_shapes: dict[int, Union[None, Shape]]
+        self._internal_shapes = dict() if internal_shapes is None else internal_shapes
         self._fill_derivatives()
         self._dtype: torch.dtype = dtype
         self._device: torch.device = device
@@ -830,6 +936,7 @@ class Loader:
             expected_indeps=self._expected_indeps,
             internal_derivatives=self._internal_derivatives,
             flexible_indeps=flexible_indeps,
+            internal_shapes=self._internal_shapes,
             einstein_notations=self._einstein_notations,
             dtype=self._dtype,
             device=self._device,

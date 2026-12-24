@@ -37,13 +37,18 @@ def recalibrate_dim(dim: SupportsIndex, shape: Sequence[Any]) -> int:
 
 
 def recalibrate_index(index: int, dim_size: int) -> int:
-    max_idx: int = 2**32
-    if index > dim_size:
-        if dim_size - index > 0:
-            raise ValueError(
-                f"Index {index} is ambiguous in grad_fn context data. "
-                f"Consider using [{index}: ({index} + 1)] instead."
-            )
-        else:
-            index = dim_size + index - max_idx
-    return index
+    """
+    Normalize `index` to [0, dim_size), decoding the unsigned encodings that PyTorch
+    uses to store negative indices.
+    """
+    idx: int = operator.index(index)
+    for bits in (64, 32):
+        base: int = 1 << bits
+        if (base >> 1) <= idx < base:
+            idx -= base  # reinterpret as signed (negative)
+            break
+    if idx < 0:
+        idx += dim_size
+    if not 0 <= idx < max(1, dim_size):
+        raise IndexError(f"index {index} out of range for size {dim_size}")
+    return idx

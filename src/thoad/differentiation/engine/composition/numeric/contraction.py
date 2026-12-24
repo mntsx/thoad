@@ -477,14 +477,15 @@ def _contract(
     identity_tensors: list[Tensor] = list()
     for syms in nested_indices[3]:
         assert len(set((sym.size for sym in syms))) == 1
-        match len(syms):
-            case 1:
+        # the first symbolic index can not be replaced if it is preserved in the output
+        preserved: bool = any(syms[0] in sub for sub in nested_indices[4])
+        match (len(syms), preserved):
+            case (1, _):
                 pass
-            case 2:
+            case (2, False):
                 for mutating_syms in [
                     *nested_indices[0],
                     *nested_indices[2],
-                    *nested_indices[4],
                 ]:
                     for i, sym in enumerate(mutating_syms):
                         if sym == syms[0]:

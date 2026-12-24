@@ -56,13 +56,12 @@ def unify_indeps(
     # merge indep values following inclusive or exclusive criteria
     unified_indep: list[Union[None, int]] = [None for _ in indeps[0]]
     for i, row in enumerate(zip(*indeps)):
-        if inclusive or None not in row:
-            for j, dim in enumerate(row):
-                if dim is not None:
-                    if unified_indep[i] is None:
-                        unified_indep[i] = dim - gaps[j]
-                    else:
-                        assert unified_indep[i] == dim - gaps[j]
+        dims: set[int] = {dim - gaps[j] for j, dim in enumerate(row) if dim is not None}
+        if inclusive:
+            assert len(dims) <= 1
+        # indeps that reference different dimensions can not be shared -> exclude them
+        if len(dims) == 1 and (inclusive or None not in row):
+            unified_indep[i] = dims.pop()
 
     return tuple(unified_indep)
 
@@ -559,6 +558,107 @@ def unbroadcast_derivative(
         tuple(unbroadcasted_shapes),
         tuple(unbroadcasted_indeps),
     )
+
+
+def reducible_dimensions(
+    shape: Shape,
+    expected_shape: Shape,
+) -> Union[None, Tuple[int, ...]]:
+    """
+    Dimensions of `shape` that must be summed to undo the broadcasting of a tensor of
+    shape `expected_shape` (following torch semantics, i.e. aligning them to the right).
+
+    Returns:
+        Union[None, Tuple[int, ...]]: None if `expected_shape` can not be broadcasted
+            to `shape`.
+    """
+    gap: int = len(shape) - len(expected_shape)
+    if gap < 0:
+        return None
+    dims: list[int] = list(range(gap))
+    for d, (size, expected_size) in enumerate(zip(shape[gap:], expected_shape)):
+        if size != expected_size:
+            if expected_size != 1:
+                return None
+            dims.append(gap + d)
+    return tuple(dims)
+
+
+def reduce_derivative(
+    derivative: Tensor,
+    variables: Sequence[int],
+    shapes: Sequence[Shape],
+    indeps: Sequence[Indep],
+    expected_shapes: Sequence[Union[None, Shape]],
+) -> Tuple[
+    Tensor,
+    Tuple[Shape, ...],
+    Tuple[Indep, ...],
+]:
+    """
+    Sum the dimensions that each variable acquired due to broadcasting.
+
+    Contrary to `unbroadcast_derivative`, the expected shapes are exact, so there is no
+    need to guess which dimensions were broadcasted. Shapes that are unknown (None) or
+    are not the result of broadcasting the expected one are left untouched.
+    """
+    assert len(set((len(indep) for indep in indeps))) == 1
+    INDEP_SIZE: int = len(indeps[0])
+
+    ### Determine which dimensions must be reduced
+    reductions: list[Tuple[int, ...]] = list()
+    for shape, expected_shape in zip(shapes, expected_shapes):
+        dims: Union[None, Tuple[int, ...]] = None
+        if expected_shape is not None:
+            dims = reducible_dimensions(shape=shape, expected_shape=expected_shape)
+        reductions.append(tuple() if dims is None else dims)
+    if all(len(dims) == 0 for dims in reductions):
+        return (derivative, tuple(shapes), tuple(indeps))
+
+    ### Calculate reduced shapes and indeps
+    reduced_shapes: list[Shape] = list()
+    reduced_indeps: list[Indep] = list()
+    for shape, indep, dims, expected_shape in zip(
+        shapes, indeps, reductions, expected_shapes
+    ):
+        if len(dims) == 0:
+            reduced_shapes.append(shape)
+            reduced_indeps.append(indep)
+        else:
+            assert expected_shape is not None
+            gap: int = len(shape) - len(expected_shape)
+            reduced_shapes.append(tuple(expected_shape))
+            reduced_indeps.append(
+                tuple(None if d is None or d in dims else d - gap for d in indep)
+            )
+
+    ### Reduce tensor
+    # an independent dimension only has to be summed if no variable references it
+    positions: list[int] = [
+        1 + i
+        for i, (row, reduced_row) in enumerate(zip(zip(*indeps), zip(*reduced_indeps)))
+        if any(d is not None for d in row) and all(d is None for d in reduced_row)
+    ]
+    position: int = 1 + INDEP_SIZE
+    for v in variables:
+        for d in range(len(shapes[v])):
+            if d not in indeps[v]:
+                if d in reductions[v]:
+                    positions.append(position)
+                position += 1
+    reduced_derivative: Tensor = derivative
+    if len(positions) > 0:
+        reduced_derivative = derivative.sum(dim=positions, keepdim=True)
+    view: Tuple[int, ...] = calculate_shapes(
+        first_size=derivative.shape[0],
+        variables=tuple(variables),
+        shapes=tuple(reduced_shapes),
+        indeps=tuple(reduced_indeps),
+        indeps_squeezed=False,
+    )[0]
+    reduced_derivative = reduced_derivative.reshape(shape=view)
+
+    return (reduced_derivative, tuple(reduced_shapes), tuple(reduced_indeps))
 
 
 def permute_derivative(
