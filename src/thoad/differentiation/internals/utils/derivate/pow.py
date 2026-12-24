@@ -24,6 +24,9 @@ def pow0_derivate(tensor: Tensor, exponent: float, order: int) -> Tensor:
         return tensor.pow(exponent)
     # falling-factorial coefficient: exponent * (exponent-1) * … * (exponent-order+1)
     coeff: float = math.prod(exponent - i for i in range(order))
+    # avoid the product 0 * inf once a polynomial has been completely differentiated
+    if coeff == 0:
+        return torch.zeros_like(tensor)
     x_pow: Tensor = x.pow(exponent - order)
     x_mul: Tensor = x_pow.mul_(coeff)
     return x_mul.view_as(other=tensor)
@@ -161,3 +164,20 @@ def pow1_exponent_derivate(
     # nth derivative = y * (ln x)^order
     d_n: Tensor = y.mul(ln_x.pow_(order))
     return d_n.view_as(input)
+
+
+def power_derivates(tensor: Tensor, exponent: float, order: int) -> list[Tensor]:
+    """
+    Returns the derivatives of u^p of orders 1, ..., `order`, evaluated at u^p = `tensor`.
+    They are null where the power is null (subgradient criterion of PyTorch).
+    """
+    null: Tensor = tensor == 0
+    power: Tensor = torch.where(null, torch.ones_like(tensor), tensor)
+    base: Tensor = power ** (1 / exponent)
+    derivatives: list[Tensor] = list()
+    coefficient: float = 1.0
+    for k in range(1, order + 1):
+        coefficient *= exponent - k + 1
+        derivative: Tensor = coefficient * power / base**k
+        derivatives.append(torch.where(null, torch.zeros_like(tensor), derivative))
+    return derivatives

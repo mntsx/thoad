@@ -16,3 +16,4 @@ from thoad.differentiation.internals.indexation.select import SelectXBackward0
 from thoad.differentiation.internals.indexation.slice import SliceXBackward0
 
 # from thoad.differentiation.internals.indexation.take import
+from thoad.differentiation.internals.indexation.masked_fill import MaskedFillXBackward0

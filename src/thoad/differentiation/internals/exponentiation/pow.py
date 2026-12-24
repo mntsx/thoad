@@ -1,4 +1,5 @@
 # Standard Library Dependencies
+import math
 from typing import Any, Tuple, Union
 
 # PyTorch dependencies
@@ -7,7 +8,10 @@ from torch import Tensor
 
 # Internal dependencies
 from thoad.differentiation.engine.broadcasting.alignment import shape_align_indep
-from thoad.differentiation.internals.base import ContractiveFunction
+from thoad.differentiation.internals.base import (
+    ContractiveFunction,
+    ElementwiseFunction,
+)
 from thoad.differentiation.internals.utils.broadcasting import (
     unbroadcast_IDData,
     determnine_repeats,
@@ -380,3 +384,60 @@ class PowXBackward1(ContractiveFunction):
         ID_data = self._unbroadcast(ID_data=ID_data, inp_id=inp_id)
 
         return ID_data
+
+
+class PowXBackward2(ElementwiseFunction):
+
+    schwarz: bool = True
+
+    def _extract_context(self) -> None:
+        # extract info
+        saved_self: float = getattr(self._grad_fn, "_saved_self")
+        saved_result: Tensor = getattr(self._grad_fn, "_saved_result")
+        # ensure proper tensor configuration
+        if saved_result is not None:
+            saved_result = saved_result.to(dtype=self._dtype, device=self._device)
+            getattr(saved_result, "_fix_weakref")()
+        # save context
+        context: dict[str, Any] = dict()
+        context["saved_self"] = saved_self
+        context["saved_result"] = saved_result
+        self._context = context
+        # process context
+        self._process_context()
+        return None
+
+    def _process_context(self) -> None:
+        # checks
+        assert self._context is not None
+        # load context
+        saved_self: float = self._context["saved_self"]
+        saved_result: Tensor = self._context["saved_result"]
+        # process context
+        output: Tensor = denull_tensor(
+            tensor=saved_result, dtype=self._dtype, device=self._device
+        )
+        base: float = float(saved_self)
+        # save processed context
+        processed_context: dict[str, Any] = dict()
+        processed_context["output"] = output
+        processed_context["base"] = base
+        self._processed_context = processed_context
+
+        return None
+
+    def _compute_derivative(self, orders: Tuple[int, ...]) -> Union[None, Tensor]:
+        assert self._processed_context is not None
+        ### Read context
+        base: float = self._processed_context["base"]
+        output: Tensor = self._processed_context["output"]
+
+        ### Carry out instrumental operations
+        order: int = orders[0]
+        # the power is constant for every positive exponent if the base is null
+        constant: float = math.log(base) ** order if base > 0 else 0.0
+
+        ### Instantiate derivative
+        derivative: Tensor = constant * output
+
+        return derivative

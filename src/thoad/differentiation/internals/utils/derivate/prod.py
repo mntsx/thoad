@@ -81,3 +81,24 @@ def prod1_derivate(input: Tensor, dim: int, order: int) -> Tensor:
         order=order,
     )
     return derivative.reshape(*batch_shape, *((N,) * order))
+
+
+def cumprod_derivate(input: Tensor, dim: int, order: int) -> Tensor:
+    """
+    Vectorized n-th cross-derivative of cumprod(input, dim).
+    Returns a tensor of shape (...batch_dims, N, N, ..., N), where the first N
+    corresponds to the output.
+    """
+    x: Tensor = input.movedim(dim, -1)
+    N: int = x.shape[-1]
+    # express each output as the product of a row
+    involved: Tensor = torch.ones(size=(N, N), dtype=torch.bool, device=x.device).tril()
+    rows: Tensor = torch.where(
+        involved, x.unsqueeze(dim=-2), torch.ones_like(x[..., :1, None])
+    )
+    derivative: Tensor = prod1_derivate(input=rows, dim=-1, order=order)
+    # discard inputs placed after the output
+    for k in range(order):
+        view: Tuple[int, ...] = (N, *((1,) * k), N, *((1,) * (order - k - 1)))
+        derivative = derivative * involved.view(size=view)
+    return derivative

@@ -2,6 +2,7 @@
 from typing import Any, Tuple, Union
 
 # PyTorch dependencies
+import torch
 from torch import Tensor
 
 # Internal dependencies
@@ -10,7 +11,10 @@ from thoad.differentiation.engine.broadcasting.alignment import (
     shape_broadcastable,
 )
 from thoad.differentiation.engine.broadcasting.figuration import infer_broadcast
-from thoad.differentiation.internals.base import ContractiveFunction
+from thoad.differentiation.internals.base import (
+    ContractiveFunction,
+    ElementwiseFunction,
+)
 from thoad.differentiation.internals.utils.broadcasting import (
     unbroadcast_IDData,
     determnine_repeats,
@@ -242,3 +246,52 @@ class DivXBackward0(ContractiveFunction):
         ID_data = self._unbroadcast(ID_data=ID_data, inp_id=inp_id)
 
         return ID_data
+
+
+class DivXBackward1(ElementwiseFunction):
+
+    schwarz: bool = True
+
+    def _extract_context(self) -> None:
+        # extract info
+        saved_other: float = getattr(self._grad_fn, "_saved_other")
+        # ensure proper tensor configuration
+        # ...
+        # save context
+        context: dict[str, Any] = dict()
+        context["saved_other"] = saved_other
+        self._context = context
+        # process context
+        self._process_context()
+        return None
+
+    def _process_context(self) -> None:
+        # checks
+        assert self._context is not None
+        # load context
+        saved_other: float = self._context["saved_other"]
+        # process context
+        other: float = float(saved_other)
+        # save processed context
+        processed_context: dict[str, Any] = dict()
+        processed_context["other"] = other
+        self._processed_context = processed_context
+
+        return None
+
+    def _compute_derivative(self, orders: Tuple[int, ...]) -> Union[None, Tensor]:
+        assert self._processed_context is not None
+        ### Read context
+        other: float = self._processed_context["other"]
+
+        ### Instantiate derivative
+        derivative: Union[None, Tensor] = None
+        if sum(orders) == 1:
+            derivative = torch.full(
+                size=self._shape0,
+                fill_value=(1 / other),
+                dtype=self._dtype,
+                device=self._device,
+            )
+
+        return derivative

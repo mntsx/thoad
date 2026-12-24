@@ -17,7 +17,6 @@ from thoad.differentiation.internals.activation.LU.rrelu import (
 )
 from thoad.differentiation.internals.activation.LU.silu import SiluXBackward0
 
-
 ### Soft Funtions
 from thoad.differentiation.internals.activation.soft.logsoftmax import (
     LogSoftmaxXBackward0,
@@ -27,4 +26,17 @@ from thoad.differentiation.internals.activation.soft.softmax import (
 )
 from thoad.differentiation.internals.activation.soft.softplus import (
     SoftplusXBackward0,
+)
+from thoad.differentiation.internals.activation.soft.logsigmoid import (
+    LogSigmoidXBackward0,
+)
+
+### Hard Functions
+from thoad.differentiation.internals.activation.hard.hardtanh import HardtanhXBackward0
+from thoad.differentiation.internals.activation.hard.shrink import (
+    HardshrinkXBackward0,
+    SoftshrinkXBackward0,
+)
+from thoad.differentiation.internals.activation.hard.threshold import (
+    ThresholdXBackward0,
 )

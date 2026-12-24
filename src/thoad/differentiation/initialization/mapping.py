@@ -19,90 +19,152 @@ from thoad.differentiation.internals.activation import (
     EluXBackward0,
     GeluXBackward0,
     GluXBackward0,
+    HardshrinkXBackward0,
+    HardtanhXBackward0,
     LeakyReluXBackward0,
+    LogSigmoidXBackward0,
+    LogSoftmaxXBackward0,
     PreluKernelXBackward0,
     ReluXBackward0,
     RreluWithNoiseXBackward0,
     SiluXBackward0,
-    LogSoftmaxXBackward0,
     SoftmaxXBackward0,
     SoftplusXBackward0,
+    SoftshrinkXBackward0,
+    ThresholdXBackward0,
+)
+from thoad.differentiation.internals.algebra import (
+    LinalgDetXBackward0,
+    LinalgSlogdetXBackward0,
 )
 from thoad.differentiation.internals.condition import (
     WhereXBackward0,
 )
 from thoad.differentiation.internals.contraction import (
+    AddbmmXBackward0,
     AddmmXBackward0,
+    AddmvXBackward0,
+    AddrXBackward0,
+    BaddbmmXBackward0,
     BmmXBackward0,
     DotXBackward0,
     MmXBackward0,
     MvXBackward0,
+    VdotXBackward0,
+)
+from thoad.differentiation.internals.distance import (
+    PdistXBackward0,
 )
 from thoad.differentiation.internals.exponentiation import (
+    Exp2XBackward0,
     ExpXBackward0,
+    LdexpXBackward0,
     PowXBackward0,
     PowXBackward1,
+    PowXBackward2,
     SqrtXBackward0,
 )
 from thoad.differentiation.internals.indexation import (
     AliasXBackward0,
     CloneXBackward0,
     IndexSelectXBackward0,
+    MaskedFillXBackward0,
     SelectXBackward0,
     SliceXBackward0,
 )
 from thoad.differentiation.internals.loss import (
-    MseLossXBackward0,
-    SmoothL1LossXBackward0,
-    BinaryCrossEntropyXBackward0,
     BinaryCrossEntropyWithLogitsXBackward0,
+    BinaryCrossEntropyXBackward0,
+    HuberLossXBackward0,
+    MseLossXBackward0,
+    NllLoss2DXBackward0,
+    NllLossXBackward0,
+    SmoothL1LossXBackward0,
 )
 from thoad.differentiation.internals.mathematic import (
     AbsXBackward0,
-    LogXBackward0,
-    Log2XBackward0,
+    CeilXBackward0,
+    ClampXBackward0,
+    ClampXBackward1,
+    FmodXBackward0,
+    FmodXBackward1,
+    HypotXBackward0,
+    LinalgVectorNormXBackward0,
     Log10XBackward0,
+    Log1PXBackward0,
+    Log2XBackward0,
+    LogXBackward0,
+    LogitXBackward0,
     MaxXBackward0,
     MaxXBackward1,
     MaximumXBackward0,
     MeanXBackward0,
     MeanXBackward1,
+    MedianXBackward0,
+    MedianXBackward1,
     MinXBackward0,
     MinXBackward1,
     MinimumXBackward0,
     NegXBackward0,
+    NormXBackward1,
+    RemainderXBackward0,
+    RemainderXBackward1,
+    RoundXBackward0,
+    RoundXBackward1,
     SigmoidXBackward0,
+    StdMeanXBackward0,
+    StdXBackward0,
+    TruncXBackward0,
     XlogyXBackward0,
 )
 from thoad.differentiation.internals.multiplication import (
+    CumprodXBackward0,
     DivXBackward0,
+    DivXBackward1,
+    LinalgCrossXBackward0,
     MulXBackward0,
     MulXBackward1,
     ProdXBackward0,
     ProdXBackward1,
 )
 from thoad.differentiation.internals.refiguration import (
+    DiagEmbedXBackward0,
+    DiagonalXBackward0,
     ExpandXBackward0,
+    FlipXBackward0,
     PermuteXBackward0,
     RepeatXBackward0,
+    RollXBackward0,
     SqueezeXBackward0,
     SqueezeXBackward1,
     SqueezeXBackward2,
     TXBackward0,
     TransposeXBackward0,
-    UnsqueezeXBackward0,
     UnsafeViewXBackward0,
+    UnsqueezeXBackward0,
     ViewXBackward0,
 )
 from thoad.differentiation.internals.summation import (
     AddXBackward0,
+    AddXBackward1,
+    CumsumXBackward0,
     SubXBackward0,
     SumXBackward0,
     SumXBackward1,
+    TraceXBackward0,
 )
 from thoad.differentiation.internals.trigonometry import (
+    AcosXBackward0,
+    AcoshXBackward0,
+    AsinXBackward0,
+    AsinhXBackward0,
+    Atan2XBackward0,
+    AtanXBackward0,
+    AtanhXBackward0,
     CosXBackward0,
     CoshXBackward0,
+    Deg2RadXBackward0,
+    Rad2DegXBackward0,
     SinXBackward0,
     SinhXBackward0,
     TanXBackward0,
@@ -131,6 +193,9 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     TB: Tensor = torch.zeros(size=(1, 1), requires_grad=True)
     TC: Tensor = torch.zeros(size=(1, 1, 1), requires_grad=True)
     TD: Tensor = torch.zeros(size=(2,), requires_grad=True)
+    TE: Tensor = torch.ones(size=(1, 1), requires_grad=True)
+    TF: Tensor = torch.zeros(size=(3,), requires_grad=True)
+    TG: Tensor = torch.zeros(size=(2, 2, 2), requires_grad=True)
     IDX: Tensor = torch.zeros(size=(1,), dtype=torch.long)
 
     ### ACCUMULATION
@@ -162,6 +227,12 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
+    # torch.pow (scalar base and tensor exponent)
+    aux = torch.pow(2.0, exponent=TB)
+    xfn_type = PowXBackward2
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
     # torch.sqrt, Tensor.sqrt
     aux = torch.sqrt(input=TB)
     xfn_type = SqrtXBackward0
@@ -171,6 +242,18 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     # torch.exp, Tensor.exp
     aux = torch.exp(input=TB)
     xfn_type = ExpXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.exp2, torch.special.exp2, Tensor.exp2
+    aux = torch.exp2(input=TA)
+    xfn_type = Exp2XBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.ldexp, Tensor.ldexp
+    aux = torch.ldexp(input=TA, other=TA)
+    xfn_type = LdexpXBackward0
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
@@ -238,6 +321,12 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     # aux = torch.put(input=TA, index=TA.long(), source=TA)
     # xfn_type = PutXBackward0
     # mapper[type(aux.grad_fn)] = xfn_type
+    # torch.masked_fill, Tensor.masked_fill (scalar value)
+    aux = torch.masked_fill(input=TA, mask=(TA > 0), value=0.0)
+    xfn_type = MaskedFillXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
 
     ### LOSS
     # torch.nn.MSELoss, torch.nn.functional.mse_loss
@@ -261,6 +350,26 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     # torch.nn.BCEWithLogitsLoss, torch.nn.functional.binary_cross_entropy_with_logits
     aux = torch.nn.functional.binary_cross_entropy_with_logits(input=TA, target=TA)
     xfn_type = BinaryCrossEntropyWithLogitsXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.nn.HuberLoss, torch.nn.functional.huber_loss
+    aux = torch.nn.functional.huber_loss(input=TA, target=TA)
+    xfn_type = HuberLossXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.nn.NLLLoss, torch.nn.functional.nll_loss, torch.nn.functional.cross_entropy
+    aux = torch.nn.functional.nll_loss(input=TB, target=IDX)
+    xfn_type = NllLossXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # (2 or more spatial dimensions)
+    aux = torch.nn.functional.nll_loss(
+        input=TC.unsqueeze(dim=0), target=IDX.view(size=(1, 1, 1))
+    )
+    xfn_type = NllLoss2DXBackward0
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
@@ -320,6 +429,30 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
+    # torch.nn.Hardtanh, torch.nn.functional.hardtanh
+    aux = torch.nn.functional.hardtanh(input=TA)
+    xfn_type = HardtanhXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.nn.Hardshrink, torch.nn.functional.hardshrink
+    aux = torch.nn.functional.hardshrink(input=TA)
+    xfn_type = HardshrinkXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.nn.Softshrink, torch.nn.functional.softshrink
+    aux = torch.nn.functional.softshrink(input=TA)
+    xfn_type = SoftshrinkXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.nn.Threshold, torch.nn.functional.threshold
+    aux = torch.nn.functional.threshold(input=TA, threshold=0.0, value=0.0)
+    xfn_type = ThresholdXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
 
     ### MATRIX MULTIPLICATION
     # torch.addmm, torch.nn.Linear, torch.nn.functional.linear
@@ -352,6 +485,50 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
+    # torch.addbmm, Tensor.addbmm
+    aux = torch.addbmm(input=TB, batch1=TC, batch2=TC)
+    xfn_type = AddbmmXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.addmv, Tensor.addmv
+    aux = torch.addmv(input=TA, mat=TB, vec=TA)
+    xfn_type = AddmvXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.addr, Tensor.addr
+    aux = torch.addr(input=TB, vec1=TA, vec2=TA)
+    xfn_type = AddrXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.baddbmm, Tensor.baddbmm
+    aux = torch.baddbmm(input=TC, batch1=TC, batch2=TC)
+    xfn_type = BaddbmmXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.vdot, Tensor.vdot
+    aux = torch.vdot(TA, TA)
+    xfn_type = VdotXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+
+    ### LINEAR ALGEBRA
+    # torch.det, torch.linalg.det, Tensor.det
+    aux = torch.linalg.det(TB)
+    xfn_type = LinalgDetXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.slogdet, torch.logdet, torch.linalg.slogdet
+    aux = torch.linalg.slogdet(TE)[1]
+    xfn_type = LinalgSlogdetXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
 
     ### PRODUCTS
     # /, torch.div, Tensor.div, Tensor.div_
@@ -375,6 +552,24 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     # torch.prod, Tensor.prod (along dim=1)
     aux = torch.prod(input=TB, dim=1)
     xfn_type = ProdXBackward1
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.cross, torch.linalg.cross, Tensor.cross
+    aux = torch.linalg.cross(input=TF, other=TF)
+    xfn_type = LinalgCrossXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.cumprod, Tensor.cumprod
+    aux = torch.cumprod(input=TA, dim=0)
+    xfn_type = CumprodXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # division by a number (operations composed by PyTorch)
+    aux = torch.nn.functional.cross_entropy(input=TB, target=TB)
+    xfn_type = DivXBackward1
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
@@ -440,6 +635,42 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
+    # torch.diag_embed, torch.diag (vector)
+    aux = torch.diag_embed(input=TA)
+    xfn_type = DiagEmbedXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.diagonal, Tensor.diagonal
+    aux = torch.diagonal(input=TB)
+    xfn_type = DiagonalXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.diag (matrix)
+    aux = torch.diag(input=TB)
+    xfn_type = DiagonalXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.flip, Tensor.flip
+    aux = torch.flip(input=TA, dims=(0,))
+    xfn_type = FlipXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.roll, Tensor.roll
+    aux = torch.roll(input=TA, shifts=1)
+    xfn_type = RollXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.reshape, Tensor.reshape (non-contiguous tensors)
+    aux = torch.permute(TG, dims=(2, 0, 1)).reshape(shape=(2, 4))
+    xfn_type = ViewXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
 
     ### SOFTENING
     # torch.softmax, torch.nn.Softmax, torch.nn.functional.softmax
@@ -467,6 +698,12 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
+    # torch.nn.LogSigmoid, torch.nn.functional.logsigmoid
+    aux = torch.nn.functional.logsigmoid(input=TA)
+    xfn_type = LogSigmoidXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
 
     ### SUMMATIONS
     # +, torch.add, Tensor.add
@@ -490,6 +727,18 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     # torch.sum, Tensor.sum (dim=(1,))
     aux = torch.sum(input=TB, dim=(1,))
     xfn_type = SumXBackward1
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.cumsum, Tensor.cumsum
+    aux = torch.cumsum(input=TA, dim=0)
+    xfn_type = CumsumXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.trace, Tensor.trace
+    aux = torch.trace(input=TB)
+    xfn_type = TraceXBackward0
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
@@ -528,6 +777,60 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     # torch.tanh
     aux = torch.tanh(input=TB)
     xfn_type = TanhXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.acos, torch.arccos, Tensor.acos
+    aux = torch.acos(input=TA)
+    xfn_type = AcosXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.acosh, torch.arccosh, Tensor.acosh
+    aux = torch.acosh(input=(TA + 2))
+    xfn_type = AcoshXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.asin, torch.arcsin, Tensor.asin
+    aux = torch.asin(input=TA)
+    xfn_type = AsinXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.asinh, torch.arcsinh, Tensor.asinh
+    aux = torch.asinh(input=TA)
+    xfn_type = AsinhXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.atan, torch.arctan, Tensor.atan
+    aux = torch.atan(input=TA)
+    xfn_type = AtanXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.atanh, torch.arctanh, Tensor.atanh
+    aux = torch.atanh(input=TA)
+    xfn_type = AtanhXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.atan2, torch.arctan2, Tensor.atan2
+    aux = torch.atan2(input=TA, other=TA)
+    xfn_type = Atan2XBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.deg2rad, Tensor.deg2rad
+    aux = torch.deg2rad(input=TA)
+    xfn_type = Deg2RadXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.rad2deg, Tensor.rad2deg
+    aux = torch.rad2deg(input=TA)
+    xfn_type = Rad2DegXBackward0
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type
@@ -620,6 +923,132 @@ def acquire_gfn_map() -> dict[Type[AutogradFunction], Type[ExtendedAutogradFunct
     # torch.special.xlogy
     aux = torch.special.xlogy(input=TB, other=TB)
     xfn_type = XlogyXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.ceil, Tensor.ceil
+    aux = torch.ceil(input=TA)
+    xfn_type = CeilXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.clamp, torch.clip, Tensor.clamp (tensor limits)
+    aux = torch.clamp(input=TA, min=TA, max=TA)
+    xfn_type = ClampXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.clamp, torch.clip, Tensor.clamp (scalar limits)
+    aux = torch.clamp(input=TA, min=0.0, max=1.0)
+    xfn_type = ClampXBackward1
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.fmod, Tensor.fmod (scalar divisor)
+    aux = torch.fmod(input=TA, other=1.0)
+    xfn_type = FmodXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.fmod, Tensor.fmod (tensor divisor)
+    aux = torch.fmod(input=TA, other=TA)
+    xfn_type = FmodXBackward1
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.hypot, Tensor.hypot
+    aux = torch.hypot(input=TA, other=TA)
+    xfn_type = HypotXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.log1p, torch.special.log1p, Tensor.log1p
+    aux = torch.log1p(input=TA)
+    xfn_type = Log1PXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.logit, torch.special.logit, Tensor.logit
+    aux = torch.logit(input=TA)
+    xfn_type = LogitXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.median, Tensor.median (no dim)
+    aux = torch.median(input=TA)
+    xfn_type = MedianXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.median, Tensor.median (dim)
+    aux = torch.median(input=TA, dim=0)[0]
+    xfn_type = MedianXBackward1
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.norm, torch.linalg.norm, torch.linalg.vector_norm, Tensor.norm
+    aux = torch.linalg.vector_norm(TA)
+    xfn_type = LinalgVectorNormXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.nn.functional.pairwise_distance (norm of the differences and stabilizing sum)
+    aux = torch.pairwise_distance(TB, TB)
+    xfn_type = NormXBackward1
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    next_gfn = gfn.next_functions[0][0]
+    assert next_gfn is not None
+    xfn_type = AddXBackward1
+    mapper[type(next_gfn)] = xfn_type
+    # torch.remainder, Tensor.remainder (scalar divisor)
+    aux = torch.remainder(TA, 1.0)
+    xfn_type = RemainderXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.remainder, Tensor.remainder (tensor divisor)
+    aux = torch.remainder(TA, TA)
+    xfn_type = RemainderXBackward1
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.round, Tensor.round
+    aux = torch.round(input=TA)
+    xfn_type = RoundXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.round, Tensor.round (decimals)
+    aux = torch.round(input=TA, decimals=1)
+    xfn_type = RoundXBackward1
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.std, Tensor.std
+    aux = torch.std(input=TA)
+    xfn_type = StdXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.std_mean
+    aux = torch.std_mean(input=TA)[0]
+    xfn_type = StdMeanXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+    # torch.trunc, torch.fix, Tensor.trunc
+    aux = torch.trunc(input=TA)
+    xfn_type = TruncXBackward0
+    gfn = aux.grad_fn
+    assert gfn is not None
+    mapper[type(gfn)] = xfn_type
+
+    ### DISTANCES
+    # torch.pdist, torch.nn.functional.pdist
+    aux = torch.pdist(input=TB)
+    xfn_type = PdistXBackward0
     gfn = aux.grad_fn
     assert gfn is not None
     mapper[type(gfn)] = xfn_type

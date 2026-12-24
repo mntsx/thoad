@@ -1,0 +1,2 @@
+from thoad.differentiation.internals.algebra.det import LinalgDetXBackward0
+from thoad.differentiation.internals.algebra.slogdet import LinalgSlogdetXBackward0

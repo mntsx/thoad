@@ -36,6 +36,17 @@ def recalibrate_dim(dim: SupportsIndex, shape: Sequence[Any]) -> int:
     raise IndexError(f"dim {d} out of range for rank {n}")
 
 
+def decode_signed(value: SupportsIndex) -> int:
+    """
+    Decode the unsigned (uint64) encoding that PyTorch uses to expose some negative
+    integers.
+    """
+    decoded: int = operator.index(value)
+    if (1 << 63) <= decoded < (1 << 64):
+        decoded -= 1 << 64
+    return decoded
+
+
 def recalibrate_index(index: int, dim_size: int) -> int:
     """
     Normalize `index` to [0, dim_size), decoding the unsigned encodings that PyTorch

@@ -20,3 +20,9 @@ from thoad.differentiation.internals.refiguration.view import (
     ViewXBackward0,
     UnsafeViewXBackward0,
 )
+from thoad.differentiation.internals.refiguration.diagonal import (
+    DiagEmbedXBackward0,
+    DiagonalXBackward0,
+)
+from thoad.differentiation.internals.refiguration.flip import FlipXBackward0
+from thoad.differentiation.internals.refiguration.roll import RollXBackward0
