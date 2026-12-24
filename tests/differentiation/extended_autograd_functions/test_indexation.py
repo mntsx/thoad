@@ -1,14 +1,18 @@
 # Standard Library dependencies
-from typing import Tuple, Union
+from typing import Callable, Tuple, Union
 
 # PyTorch dependencies
+import pytest
 import torch
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
+from tests.differentiation.utils import (
+    check_derivatives,
+    rand,
+)
 from thoad.typing import Shape
-
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -210,3 +214,49 @@ def test_IndexSelectXBackward0() -> None:
 
     H: Tensor = torch.autograd.functional.hessian(f, X)
     assert torch.allclose(X.hgrad[1].flatten(), H.flatten(), atol=1e-4)
+
+
+### COMPARISON WITH NESTED JACREV
+
+A: Tensor = rand(2, 3, seed=1)
+C: Tensor = rand(2, 3, low=-1.7, high=1.7, seed=3)
+V: Tensor = rand(3, seed=5)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: x[...] ** 3, A),
+        (lambda x: x[:] * x, A),
+    ],
+)
+def test_AliasXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: x[-1] ** 3, A),
+        (lambda x: x[:, -2] ** 3, A),
+        (lambda x: x.select(-1, -1) * x[:, 0], A),
+    ],
+)
+def test_SelectXBackward0_negative(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.masked_fill(x, C > 0, 2.0) ** 3, A),
+        (lambda x: torch.masked_fill(x, V > 0.5, 0.0) ** 3, A),
+        (lambda x: torch.masked_fill(x, C > 0, 2.0) ** 3, V),
+    ],
+)
+def test_MaskedFillXBackward0(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)

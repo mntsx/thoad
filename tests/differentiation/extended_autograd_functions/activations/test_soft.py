@@ -1,11 +1,19 @@
+# Standard Library dependencies
+from typing import Callable
+
 # PyTorch dependencies
+import pytest
 import torch
+import torch.nn.functional as F
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
+from tests.differentiation.utils import (
+    check_derivatives,
+    rand,
+)
 from thoad.typing import Shape
-
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -185,3 +193,55 @@ def test_SoftplusXBackward0() -> None:
 
     H: Tensor = torch.autograd.functional.hessian(f, X)
     assert torch.allclose(X.hgrad[1].flatten(), H.flatten(), atol=1e-3)
+
+
+### COMPARISON WITH NESTED JACREV
+
+A: Tensor = rand(2, 3, seed=1)
+C: Tensor = rand(2, 3, low=-1.7, high=1.7, seed=3)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: F.softmax(x, dim=1), C),
+        (lambda x: F.softmin(x, dim=0), C),
+        (lambda x: x * F.softmax(x, dim=-1), A),
+    ],
+)
+def test_SoftmaxXBackward0_orders(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    # nested jacrev requires too much memory for order 4 with bigger inputs
+    check_derivatives(function, input, order=3)
+    check_derivatives(function, input[:1, :2], order=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: F.log_softmax(x, dim=1), C),
+        (lambda x: F.log_softmax(x, dim=0) ** 2, C),
+    ],
+)
+def test_LogSoftmaxXBackward0_orders(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    # nested jacrev requires too much memory for order 4 with bigger inputs
+    check_derivatives(function, input, order=3)
+    check_derivatives(function, input[:1, :2], order=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (F.logsigmoid, C),
+        (lambda x: F.logsigmoid(x) ** 2, C),
+    ],
+)
+def test_LogSigmoidXBackward0(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    # nested jacrev requires too much memory for order 4 with bigger inputs
+    check_derivatives(function, input, order=3)
+    check_derivatives(function, input[:1, :2], order=4)

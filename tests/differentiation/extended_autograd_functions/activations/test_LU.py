@@ -1,14 +1,20 @@
 # Standard Library dependencies
-from typing import Tuple
+from typing import Callable, Tuple
 
 # PyTorch dependencies
+import pytest
 import torch
+import torch.nn.functional as F
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
+from tests.differentiation.utils import (
+    check_cross_derivatives,
+    check_derivatives,
+    rand,
+)
 from thoad.typing import Shape
-
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -353,3 +359,41 @@ def test_SiluXBackward0() -> None:
 
     H: Tensor = torch.autograd.functional.hessian(f, X)
     assert torch.allclose(X.hgrad[1].flatten(), H.flatten(), atol=1e-4)
+
+
+### COMPARISON WITH NESTED JACREV
+
+C: Tensor = rand(2, 3, low=-1.7, high=1.7, seed=3)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (F.selu, C),
+        (lambda x: F.elu(x, alpha=2.0) ** 2, C),
+    ],
+)
+def test_EluXBackward0_selu(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: F.gelu(x, approximate="tanh"), C),
+        (F.gelu, C),
+    ],
+)
+def test_GeluXBackward0_tanh(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input, order=4)
+
+
+def test_PreluKernelXBackward0_weights() -> None:
+    weight: Tensor = rand(1, seed=5)
+    check_derivatives(lambda x: F.prelu(x, weight) ** 2, C)
+    check_cross_derivatives(F.prelu, [C, weight])
+    check_cross_derivatives(F.prelu, [C, rand(3, seed=6)])

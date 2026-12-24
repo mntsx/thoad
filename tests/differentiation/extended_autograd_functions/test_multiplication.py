@@ -1,15 +1,20 @@
 # Standard Library dependencies
-from typing import Tuple
+from typing import Callable, Tuple
 
 # PyTorch dependencies
+import pytest
 import torch
 import torch.nn.functional as F
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
+from tests.differentiation.utils import (
+    check_cross_derivatives,
+    check_derivatives,
+    rand,
+)
 from thoad.typing import Shape
-
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -263,3 +268,127 @@ def test_MulXBackward1() -> None:
     H00: Tensor
     H00, _ = ctrl.fetch_hgrad([X, X], keep_batch=False)
     assert torch.allclose(H00.flatten(), full_hessian[0][0].flatten(), atol=1e-4)
+
+
+### COMPARISON WITH NESTED JACREV
+
+A: Tensor = rand(2, 3, seed=1)
+B: Tensor = rand(2, 3, seed=2)
+C: Tensor = rand(2, 3, low=-1.7, high=1.7, seed=3)
+S: Tensor = rand(3, 3, seed=4)
+V: Tensor = rand(3, seed=5)
+
+
+def _product(x: Tensor) -> Tensor:
+    # product of the slices of a tensor that is differentiable for any value
+    output: Tensor = torch.ones_like(x[0])
+    for row in x:
+        output = output * row
+    return output
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.prod, A * (A > 0.5)),
+        (torch.prod, torch.zeros_like(V)),
+        (torch.prod, V * torch.tensor([1.0, 0.0, 1.0], device=device)),
+    ],
+)
+def test_ProdXBackward0_zeros(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input, reference=lambda x: _product(x.flatten()))
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.prod(x, dim=1), C),
+        (lambda x: torch.prod(x, dim=0, keepdim=True), C),
+    ],
+)
+def test_ProdXBackward1(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.cumprod(x, dim=1), C),
+        (lambda x: torch.cumprod(x, dim=0) ** 2, C),
+        (lambda x: x * torch.cumprod(x, dim=-1), A),
+    ],
+)
+def test_CumprodXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize("zeros", [[0], [1], [0, 2], [0, 1, 2]])
+def test_CumprodXBackward0_zeros(zeros: list[int]) -> None:
+    X: Tensor = C.clone()
+    X[:, zeros] = 0.0
+
+    def reference(x: Tensor) -> Tensor:
+        return torch.stack([_product(x[:, :i].T) for i in range(1, 4)], dim=1)
+
+    check_derivatives(lambda x: torch.cumprod(x, dim=1), X, reference=reference)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.cross(x, B, dim=1), A),
+        (lambda x: torch.linalg.cross(B, x) ** 2, A),
+        (lambda x: torch.linalg.cross(x, x**2, dim=0), S),
+        (lambda x: torch.linalg.cross(x, V.view(1, 3)), A),
+        (lambda x: torch.linalg.cross(B, x), V.view(1, 3)),
+    ],
+)
+def test_LinalgCrossXBackward0(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+def test_LinalgCrossXBackward0_crossed() -> None:
+    check_cross_derivatives(torch.linalg.cross, [A, B])
+
+
+def test_DivXBackward1() -> None:
+    check_derivatives(lambda x: F.cross_entropy(x, B), A)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: B / x, A[:, :1]),
+        (lambda x: x / x.sum(dim=1, keepdim=True), A),
+    ],
+)
+def test_DivXBackward0_broadcasting(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.kron(x, A), S),
+        (lambda x: torch.kron(A, x) ** 2, V),
+    ],
+)
+def test_kron(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=2)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.outer(x, x), V),
+        (lambda x: torch.outer(V, x) ** 2, A[0]),
+    ],
+)
+def test_outer(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)

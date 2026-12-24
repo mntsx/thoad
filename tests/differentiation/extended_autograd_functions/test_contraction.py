@@ -1,13 +1,18 @@
 # Standard Library dependencies
-from typing import Tuple
+from typing import Callable, Tuple
 
 # PyTorch dependencies
+import pytest
 import torch
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
-
+from tests.differentiation.utils import (
+    check_cross_derivatives,
+    check_derivatives,
+    rand,
+)
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -317,3 +322,148 @@ def test_MvXBackward0() -> None:
     assert torch.allclose(H01.flatten(), full_hessian[0][1].flatten(), atol=1e-4)
     assert torch.allclose(H10.flatten(), full_hessian[1][0].flatten(), atol=1e-4)
     assert torch.allclose(H11.flatten(), full_hessian[1][1].flatten(), atol=1e-4)
+
+
+### COMPARISON WITH NESTED JACREV
+
+A: Tensor = rand(2, 3, seed=1)
+B: Tensor = rand(2, 3, seed=2)
+S: Tensor = rand(3, 3, seed=4)
+V: Tensor = rand(3, seed=5)
+M: Tensor = rand(2, 3, 3, seed=6)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.addbmm(x, M, M, beta=0.5) ** 2, S),
+        (lambda x: torch.addbmm(S, x, M, alpha=2), M),
+        (lambda x: torch.addbmm(S, M, x), M),
+        (lambda x: torch.addbmm(S, x, x.sin(), beta=2, alpha=3), M),
+    ],
+)
+def test_AddbmmXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=2)
+
+
+def test_AddbmmXBackward0_crossed() -> None:
+    check_cross_derivatives(torch.addbmm, [V, M, M])
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.addmv(x, S, V, beta=0.5) ** 3, V),
+        (lambda x: torch.addmv(V, x, V, alpha=2) ** 3, S),
+        (lambda x: torch.addmv(x, S, x**2), V),
+        (lambda x: torch.addmv(x, S, V) ** 3, V[:1]),
+    ],
+)
+def test_AddmvXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_AddmvXBackward0_crossed() -> None:
+    check_cross_derivatives(torch.addmv, [V, S, V])
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.addr(x, V, V, beta=0.5) ** 3, S),
+        (lambda x: torch.addr(S, x, V, alpha=2) ** 3, V),
+        (lambda x: torch.addr(x, x, x), V),
+    ],
+)
+def test_AddrXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_AddrXBackward0_scale() -> None:
+    check_cross_derivatives(
+        lambda x, y: torch.addr(S, x, y, alpha=2.0, beta=3.0), [V, A[0]]
+    )
+
+
+def test_AddrXBackward0_crossed() -> None:
+    check_cross_derivatives(torch.addr, [S, V, V])
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.baddbmm(x, M, M, beta=0.5) ** 2, S),
+        (lambda x: torch.baddbmm(M, x, M, alpha=2), M),
+        (lambda x: torch.baddbmm(M, M, x), M),
+        (lambda x: torch.baddbmm(M, x, x.sin(), beta=2, alpha=3), M),
+    ],
+)
+def test_BaddbmmXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=2)
+
+
+def test_BaddbmmXBackward0_crossed() -> None:
+    check_cross_derivatives(torch.baddbmm, [M, M, M])
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.vdot(x, V), A[0]),
+        (lambda x: torch.vdot(V, x) ** 3, A[0]),
+        (lambda x: torch.vdot(x, x**2), V),
+    ],
+)
+def test_VdotXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_VdotXBackward0_crossed() -> None:
+    check_cross_derivatives(torch.vdot, [V, A[0]])
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.inner(x, V) ** 3, A[0]),
+        (lambda x: torch.inner(x, B), A),
+        (lambda x: torch.inner(x, x), V),
+    ],
+)
+def test_inner(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.linalg.vecdot(x, B) ** 3, A),
+        (lambda x: torch.linalg.vecdot(x, x**2, dim=0), A),
+    ],
+)
+def test_vecdot(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.tensordot(x, B.T, dims=1) ** 3, A),
+        (lambda x: torch.tensordot(M, x, dims=([2], [0])) ** 2, S),
+        (lambda x: torch.tensordot(x, x, dims=2), A),
+    ],
+)
+def test_tensordot(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.einsum("ij,ij->i", x, B), A),
+        (lambda x: torch.einsum("bij,bjk->ik", M, x), M),
+        (lambda x: torch.einsum("ij,kj->ik", x, x), A),
+    ],
+)
+def test_einsum(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=2)

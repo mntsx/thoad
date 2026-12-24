@@ -1,6 +1,6 @@
 # Standard Library Dependencies
 import itertools
-from typing import Callable, Iterator, Sequence, Tuple
+from typing import Callable, Iterator, Sequence, Tuple, Union
 
 # PyTorch dependencies
 import pytest
@@ -10,7 +10,6 @@ from torch import Tensor
 # Internal dependencies
 import thoad.config as config
 from thoad import Controller, backward
-
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -42,13 +41,15 @@ def check_derivatives(
     order: int = 3,
     crossings: bool = False,
     atol: float = 1e-8,
+    reference: Union[None, Callable[[Tensor], Tensor]] = None,
 ) -> None:
     """
     Compares thoad with nested torch.func.jacrev for orders 1, ..., `order`, under
-    every combination of the batch and schwarz optimizations.
+    every combination of the batch and schwarz optimizations. An equivalent `reference`
+    function can be provided for those that jacrev can not differentiate.
     """
     references: list[Tensor]
-    references = list(reference_derivatives(function, input, order))
+    references = list(reference_derivatives(reference or function, input, order))
     options: Tuple[bool, ...] = (True, False)
     with pytest.MonkeyPatch.context() as patch:
         for batch, schwarz in itertools.product(options, repeat=2):

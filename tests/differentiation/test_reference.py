@@ -17,7 +17,6 @@ from tests.differentiation.utils import (
     rand,
 )
 
-
 A: Tensor = rand(2, 3, seed=1)
 B: Tensor = rand(2, 3, seed=2)
 S: Tensor = rand(3, 3, seed=3)
@@ -54,7 +53,8 @@ def test_repeated_input_hook() -> None:
     Y: Tensor = X.sin()
     ctrl: Controller = Controller(tensor=(Y * Y))
     ctrl.register_backward_hook(
-        variables=[Y], hook=lambda grad_data, context: (2 * grad_data[0], *grad_data[1:])
+        variables=[Y],
+        hook=lambda grad_data, context: (2 * grad_data[0], *grad_data[1:]),
     )
     ctrl.backward(order=1)
     reference: Tensor = 2 * torch.func.jacrev(lambda x: x.sin() ** 2)(A)
@@ -188,9 +188,7 @@ def test_crossings() -> None:
 
 @pytest.mark.parametrize("batch", (True, False))
 @pytest.mark.parametrize("input", (V, A, M))
-def test_gradient(
-    monkeypatch: pytest.MonkeyPatch, batch: bool, input: Tensor
-) -> None:
+def test_gradient(monkeypatch: pytest.MonkeyPatch, batch: bool, input: Tensor) -> None:
     monkeypatch.setattr(config, "BATCH_OPTIMIZATION", batch)
     G: Tensor = rand(*input.shape, seed=11)
     X: Tensor = input.clone().requires_grad_()

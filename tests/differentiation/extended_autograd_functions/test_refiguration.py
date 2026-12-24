@@ -1,14 +1,18 @@
 # Standard Library dependencies
-from typing import Tuple, Union
+from typing import Callable, Tuple, Union
 
 # PyTorch dependencies
+import pytest
 import torch
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
+from tests.differentiation.utils import (
+    check_derivatives,
+    rand,
+)
 from thoad.typing import Shape
-
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -429,3 +433,118 @@ def test_UnsqueezeXBackward0() -> None:
 
     H: Tensor = torch.autograd.functional.hessian(f, X)
     assert torch.allclose(X.hgrad[1].flatten(), H.flatten(), atol=1e-4)
+
+
+### COMPARISON WITH NESTED JACREV
+
+A: Tensor = rand(2, 3, seed=1)
+S: Tensor = rand(3, 3, seed=4)
+V: Tensor = rand(3, seed=5)
+M: Tensor = rand(2, 3, 3, seed=6)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.diag(x) ** 3, V),
+        (lambda x: torch.diag(x, diagonal=-1) ** 3, V),
+        (lambda x: torch.diag_embed(x, offset=1) ** 3, A),
+        (lambda x: torch.diag_embed(x, dim1=0, dim2=2) ** 3, A),
+        (lambda x: (torch.diag(x) @ x) ** 2, V),
+    ],
+)
+def test_DiagEmbedXBackward0(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.diag(x) ** 3, S),
+        (lambda x: torch.diag(x, diagonal=1) ** 3, S),
+        (lambda x: torch.diagonal(x, offset=-1) ** 3, S),
+        (lambda x: torch.diagonal(x, dim1=1, dim2=2) ** 2, M[:, :2, :2]),
+        (lambda x: torch.diagonal(x, dim1=0, dim2=-1) ** 2, M[:, :2, :2]),
+        (lambda x: torch.diagonal(x @ x), S),
+    ],
+)
+def test_DiagonalXBackward0(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.flip(x, dims=(1,)) ** 3, A),
+        (lambda x: torch.flip(x, dims=(0, -1)) ** 3, A),
+        (lambda x: x * torch.flip(x**2, dims=(0,)), A),
+    ],
+)
+def test_FlipXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.roll(x, 1) ** 3, A),
+        (lambda x: torch.roll(x, -1, dims=1) ** 3, A),
+        (lambda x: torch.roll(x, (1, -2), dims=(0, -1)) ** 3, A),
+        (lambda x: x * torch.roll(x**2, 1, dims=0), A),
+    ],
+)
+def test_RollXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: x.repeat(2, 2) ** 3, A),
+        (lambda x: x.repeat(2, 1, 3) ** 2, A[:, :2]),
+        (lambda x: x * x.repeat(1, 1), A),
+    ],
+)
+def test_RepeatXBackward0_powers(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: x.view(3, 1, 2, 1) ** 3, A),
+        (lambda x: x.reshape(1, 6) * x.view(6), A),
+        (lambda x: x.view(2, 1, 3) * x.view(2, 3, 1), A),
+        (lambda x: torch.unflatten(x, 0, (1, 2)) ** 3, A),
+        (lambda x: x.permute(2, 0, 1).reshape(3, 4) ** 3, M[:, :2]),
+    ],
+)
+def test_ViewXBackward0_unit_dims(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: x.unsqueeze(-1) ** 3, A),
+        (lambda x: x.unsqueeze(-3) ** 3, A),
+    ],
+)
+def test_UnsqueezeXBackward0_negative(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize("dims", [(2, 0, 1), (1, 2, 0), (0, 2, 1), (-1, 0, 1)])
+def test_PermuteXBackward0_cycles(dims: Tuple[int, ...]) -> None:
+    check_derivatives(lambda x: x.permute(dims) ** 3, M[:, :2])
+    check_derivatives(lambda x: x * x.exp().permute(dims), M[:, :2, :2], order=2)

@@ -1,14 +1,19 @@
 # Standard Library dependencies
-from typing import Tuple, Union
+from typing import Callable, Tuple, Union
 
 # PyTorch dependencies
+import pytest
 import torch
+import torch.nn.functional as F
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
+from tests.differentiation.utils import (
+    check_derivatives,
+    rand,
+)
 from thoad.typing import Shape
-
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -224,3 +229,39 @@ def test_SumXBackward1() -> None:
 
     H: Tensor = torch.autograd.functional.hessian(f, X)
     assert torch.allclose(X.hgrad[1].flatten(), H.flatten(), atol=1e-4)
+
+
+### COMPARISON WITH NESTED JACREV
+
+A: Tensor = rand(2, 3, seed=1)
+B: Tensor = rand(2, 3, seed=2)
+S: Tensor = rand(3, 3, seed=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.cumsum(x, dim=1) ** 3, A),
+        (lambda x: torch.cumsum(x, dim=0) ** 3, A),
+        (lambda x: torch.cumsum(x**3, dim=-1), A),
+        (lambda x: (x * torch.cumsum(x, dim=1)).sum(dim=0), A),
+    ],
+)
+def test_CumsumXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.trace(x) ** 3, S),
+        (lambda x: torch.trace(x @ x @ x), S),
+        (lambda x: torch.trace(x**3), A),
+    ],
+)
+def test_TraceXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_AddXBackward1() -> None:
+    check_derivatives(lambda x: F.pairwise_distance(x, B, eps=0.1), A)

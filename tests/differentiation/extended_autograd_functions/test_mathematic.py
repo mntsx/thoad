@@ -1,14 +1,19 @@
 # Standard Library dependencies
-from typing import Tuple, Union
+from typing import Callable, Tuple, Union
 
 # PyTorch dependencies
+import pytest
 import torch
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
+from tests.differentiation.utils import (
+    check_cross_derivatives,
+    check_derivatives,
+    rand,
+)
 from thoad.typing import Shape
-
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -651,3 +656,279 @@ def test_XlogyXBackward0() -> None:
     assert torch.allclose(H01.flatten(), full_hessian[0][1].flatten(), atol=1e-4)
     assert torch.allclose(H10.flatten(), full_hessian[1][0].flatten(), atol=1e-4)
     assert torch.allclose(H11.flatten(), full_hessian[1][1].flatten(), atol=1e-4)
+
+
+### COMPARISON WITH NESTED JACREV
+
+A: Tensor = rand(2, 3, seed=1)
+B: Tensor = rand(2, 3, seed=2)
+C: Tensor = rand(2, 3, low=-1.7, high=1.7, seed=3)
+V: Tensor = rand(3, seed=5)
+M: Tensor = rand(2, 3, 3, seed=6)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.ceil, C),
+        (lambda x: (torch.ceil(x) + x) ** 3, C),
+    ],
+)
+def test_CeilXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.round, C),
+        (lambda x: (torch.round(x) + x) ** 3, C),
+    ],
+)
+def test_RoundXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.trunc, C),
+        (lambda x: (torch.trunc(x) + x) ** 3, C),
+    ],
+)
+def test_TruncXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.round(x, decimals=1), C),
+        (lambda x: (torch.round(x, decimals=1) * x).sum(), C),
+    ],
+)
+def test_RoundXBackward1(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.clamp(x, -B, B) ** 3, C),
+        (lambda x: torch.clamp(C, x, x + 1) ** 3, B),
+        (lambda x: torch.clamp(C, max=x) ** 3, B[0]),
+        (lambda x: torch.clamp(x, min=x, max=x) ** 3, C),
+        (lambda x: torch.clamp(C, B, x) ** 3, A),
+    ],
+)
+def test_ClampXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_ClampXBackward0_crossed() -> None:
+    check_cross_derivatives(lambda x, y, z: torch.clamp(x, y, z) ** 2, [C, A - 1, V])
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.clamp(x, -1, 1) ** 3, C),
+        (lambda x: torch.clip(x, min=0.2) ** 3, C),
+        (lambda x: torch.clamp(x, max=0.2) ** 3, C),
+        (
+            lambda x: torch.clamp(x, 0, 1) ** 3,
+            torch.tensor([-1.0, 0.0, 0.5, 1.0, 2.0], device=device).double(),
+        ),
+    ],
+)
+def test_ClampXBackward1(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_FmodXBackward0() -> None:
+    check_derivatives(lambda x: torch.fmod(x, 0.3) ** 3, C)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.fmod(x, B) ** 3, C),
+        (lambda x: torch.fmod(C, x) ** 3, B),
+        (lambda x: torch.fmod(C, x) ** 3, V),
+    ],
+)
+def test_FmodXBackward1(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_FmodXBackward1_crossed() -> None:
+    check_cross_derivatives(lambda x, y: torch.fmod(x, y) ** 2, [C, V])
+
+
+def test_RemainderXBackward0() -> None:
+    check_derivatives(lambda x: torch.remainder(x, 0.3) ** 3, C)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.remainder(x, B) ** 3, C),
+        (lambda x: torch.remainder(C, x) ** 3, B),
+        (lambda x: torch.remainder(C, x) ** 3, V),
+    ],
+)
+def test_RemainderXBackward1(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+def test_RemainderXBackward1_crossed() -> None:
+    check_cross_derivatives(lambda x, y: torch.remainder(x, y) ** 2, [C, V])
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.hypot(x, B), C),
+        (lambda x: torch.hypot(B, x), C),
+        (lambda x: torch.hypot(x, 2 * x**2), C),
+        (lambda x: torch.hypot(x, B), V),
+    ],
+)
+def test_HypotXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=3)
+
+
+def test_HypotXBackward0_crossed() -> None:
+    check_cross_derivatives(torch.hypot, [C, V])
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.log1p, C / 2),
+        (lambda x: torch.log1p(x).prod(), V),
+    ],
+)
+def test_Log1PXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.logit, A),
+        (lambda x: torch.logit(x, eps=0.3), A),
+        (lambda x: torch.logit(x).prod(), V),
+    ],
+)
+def test_LogitXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=4)
+
+
+def test_LogitXBackward0_domain() -> None:
+    X: Tensor = torch.tensor([-0.5, 0.5, 1.5], device=device, requires_grad=True)
+    backward(tensor=torch.logit(X), order=1)
+    (gradient,) = torch.autograd.grad(torch.logit(X).sum(), X)
+    assert torch.allclose(X.hgrad[0].diagonal(0, 0, 1), gradient, equal_nan=True)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.median, C),
+        (lambda x: torch.median(x) ** 3, C),
+        (torch.median, torch.ones_like(C)),
+    ],
+)
+def test_MedianXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.median(x, dim=1)[0] ** 3, C),
+        (lambda x: torch.median(x, dim=0, keepdim=True)[0] ** 3, C),
+        (lambda x: x * torch.median(x, dim=-1, keepdim=True)[0], C),
+    ],
+)
+def test_MedianXBackward1(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.norm, C),
+        (lambda x: torch.norm(x, p=1), C),
+        (lambda x: torch.norm(x, p=3, dim=1), C),
+        (lambda x: torch.norm(x, p=2.5, dim=0, keepdim=True), C),
+        (lambda x: torch.norm(x, p=float("inf"), dim=1) ** 2, C),
+        (lambda x: torch.norm(x, p=-float("inf")) ** 2, C),
+        (lambda x: torch.norm(x, p=-1, dim=1), C),
+        (lambda x: torch.linalg.vector_norm(x, ord=4, dim=(0, 2)), M[:, :2, :2]),
+        (lambda x: torch.linalg.norm(x), C),
+        (lambda x: x / torch.norm(x, dim=1, keepdim=True), C),
+        (torch.norm, C[0, :1]),
+    ],
+)
+def test_LinalgVectorNormXBackward0(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize("exponent", [1.0, 2.0, 3.0, float("inf")])
+def test_LinalgVectorNormXBackward0_zeros(exponent: float) -> None:
+    X: Tensor = torch.tensor([[0.0, 0.0], [0.0, 2.0]], device=device).requires_grad_()
+    O: Tensor = torch.norm(X, p=exponent, dim=1)
+    backward(tensor=O, order=3)
+    (gradient,) = torch.autograd.grad(O.sum(), X)
+    assert torch.allclose(X.hgrad[0].sum(dim=0), gradient)
+    assert all(bool(derivative.isfinite().all()) for derivative in X.hgrad)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.std, C),
+        (lambda x: torch.std(x, dim=1), C),
+        (lambda x: torch.std(x, dim=-1, keepdim=True), C),
+        (lambda x: torch.std(x, dim=(0, 2), correction=0), M[:, :2, :2]),
+        (lambda x: x / torch.std(x, dim=1, keepdim=True), C),
+    ],
+)
+def test_StdXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_StdXBackward0_constant() -> None:
+    X: Tensor = torch.ones(size=(2, 3), device=device, requires_grad=True)
+    backward(tensor=torch.std(X, dim=1), order=3)
+    assert all(not bool(derivative.any()) for derivative in X.hgrad)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.std_mean(x, dim=1)[0], C),
+        (lambda x: torch.std_mean(x, dim=1)[1] ** 2, C),
+        (lambda x: torch.mul(*torch.std_mean(x, dim=0)), C),
+        (lambda x: torch.div(*torch.std_mean(x)), A),
+    ],
+)
+def test_StdMeanXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.cov, C),
+        (lambda x: torch.cov(x, correction=0), C),
+    ],
+)
+def test_cov(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)

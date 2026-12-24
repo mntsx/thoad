@@ -1,14 +1,19 @@
 # Standard Library dependencies
-from typing import Tuple
+from typing import Callable, Tuple
 
 # PyTorch dependencies
+import pytest
 import torch
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
+from tests.differentiation.utils import (
+    check_cross_derivatives,
+    check_derivatives,
+    rand,
+)
 from thoad.typing import Shape
-
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -176,3 +181,71 @@ def test_ExpXBackward0() -> None:
 
     H: Tensor = torch.autograd.functional.hessian(f, X)
     assert torch.allclose(X.hgrad[1].flatten(), H.flatten(), atol=1e-4)
+
+
+### COMPARISON WITH NESTED JACREV
+
+A: Tensor = rand(2, 3, seed=1)
+B: Tensor = rand(2, 3, seed=2)
+C: Tensor = rand(2, 3, low=-1.7, high=1.7, seed=3)
+V: Tensor = rand(3, seed=5)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.exp2, C),
+        (lambda x: torch.exp2(x).prod(), V),
+    ],
+)
+def test_Exp2XBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.ldexp(x, torch.tensor([1, 2, 3], device=device)), A),
+        (lambda x: torch.ldexp(B, x), A),
+        (lambda x: torch.ldexp(x, x), A),
+    ],
+)
+def test_LdexpXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_LdexpXBackward0_crossed() -> None:
+    check_cross_derivatives(torch.ldexp, [A, V])
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: x**B, A[:, :1]),
+        (lambda x: A**x, B[0]),
+    ],
+)
+def test_PowXBackward1_broadcasting(
+    function: Callable[[Tensor], Tensor], input: Tensor
+) -> None:
+    check_derivatives(function, input)
+
+
+def test_square() -> None:
+    check_derivatives(torch.square, C)
+
+
+@pytest.mark.parametrize("exponent", [1, 2, 3])
+def test_PowXBackward0_zeros(exponent: int) -> None:
+    X: Tensor = torch.tensor([0.0, 1.0, -2.0], dtype=torch.float64, device=device)
+    check_derivatives(
+        lambda x: x**exponent,
+        X,
+        order=4,
+        reference=lambda x: (x, x * x, x * x * x)[exponent - 1],
+    )
+
+
+def test_PowXBackward2() -> None:
+    check_derivatives(lambda x: 2**x, C, order=4)
+    check_derivatives(lambda x: torch.pow(0.5, x).prod(), V)

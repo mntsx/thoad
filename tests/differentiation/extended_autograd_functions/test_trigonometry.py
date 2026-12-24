@@ -1,10 +1,18 @@
+# Standard Library dependencies
+from typing import Callable
+
 # PyTorch dependencies
+import pytest
 import torch
 from torch import Tensor
 
 # Internal dependencies
 from thoad import Controller, backward
-
+from tests.differentiation.utils import (
+    check_cross_derivatives,
+    check_derivatives,
+    rand,
+)
 
 device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -214,3 +222,95 @@ def test_TanhXBackward0() -> None:
 
     H: Tensor = torch.autograd.functional.hessian(f, X)
     assert torch.allclose(X.hgrad[1].flatten(), H.flatten(), atol=1e-4)
+
+
+### COMPARISON WITH NESTED JACREV
+
+A: Tensor = rand(2, 3, seed=1)
+B: Tensor = rand(2, 3, seed=2)
+C: Tensor = rand(2, 3, low=-1.7, high=1.7, seed=3)
+V: Tensor = rand(3, seed=5)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.acos, C / 2),
+        (lambda x: torch.acos(x).prod(), C[0] / 2),
+    ],
+)
+def test_AcosXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.asin, C / 2),
+        (lambda x: torch.asin(x).prod(), C[0] / 2),
+    ],
+)
+def test_AsinXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.atanh, C / 2),
+        (lambda x: torch.atanh(x).prod(), C[0] / 2),
+    ],
+)
+def test_AtanhXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.asinh, C),
+        (lambda x: torch.asinh(x).prod(), C[0]),
+    ],
+)
+def test_AsinhXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (torch.atan, C),
+        (lambda x: torch.atan(x).prod(), C[0]),
+    ],
+)
+def test_AtanXBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input, order=4)
+
+
+def test_AcoshXBackward0() -> None:
+    check_derivatives(torch.acosh, 1.5 + A, order=4)
+
+
+@pytest.mark.parametrize(
+    "function, input",
+    [
+        (lambda x: torch.atan2(x, B), C),
+        (lambda x: torch.atan2(B, x), C),
+        (lambda x: torch.atan2(x, x**2 - 1), C),
+        (lambda x: torch.atan2(x, B), V),
+    ],
+)
+def test_Atan2XBackward0(function: Callable[[Tensor], Tensor], input: Tensor) -> None:
+    check_derivatives(function, input)
+
+
+def test_Atan2XBackward0_crossed() -> None:
+    check_cross_derivatives(torch.atan2, [C, V])
+
+
+def test_Deg2RadXBackward0() -> None:
+    check_derivatives(lambda x: torch.deg2rad(x) ** 2, A)
+
+
+def test_Rad2DegXBackward0() -> None:
+    check_derivatives(lambda x: torch.rad2deg(x).sin(), A / 60, atol=1e-6)
